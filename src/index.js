@@ -1,0 +1,552 @@
+import {
+  canEditFlows,
+  createSsoSessionResponse,
+  extractTenantAutosSlug,
+  getSession,
+  isPortalServiceAuthorized,
+  publicAuthMe,
+  requestOrigin,
+  upsertSsoUser,
+  verifyPlatformSsoToken,
+} from './auth.js';
+import { clearSessionCookie, encryptJson, randomToken, safeEqual, sha256Hex } from './crypto.js';
+import { countRunsToday, executeFlow, getLimits, isSafeExternalUrl } from './engine.js';
+import {
+  destroyWorkspaceData,
+  exportWorkspaceSnapshot,
+  getWorkspaceLifecycle,
+  restoreWorkspaceSnapshot,
+  setWorkspaceLifecycle,
+} from './lifecycle.js';
+import { AUTOS_TEMPLATES } from './templates.js';
+import { sharedAutosUsage } from './usage.js';
+
+const APP_VERSION = '0.1.0';
+const ALLOWED_TRIGGERS = new Set([
+  'manual',
+  'webhook',
+  'desk.ticket.created',
+  'desk.sla.breached',
+  'pulse.monitor.down',
+  'pulse.monitor.recovered',
+  'it_asset.ticket.created',
+]);
+const ALLOWED_CONN_KINDS = new Set(['slack', 'telegram', 'discord', 'http', 'n8n']);
+
+function json(body, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+    },
+  });
+}
+
+function healthResponse() {
+  return json({
+    status: 'ok',
+    product: 'autos',
+    version: APP_VERSION,
+    contractVersion: '1',
+    deploymentStatus: 'active',
+    db: 'cybersma-saas-shared',
+    prefix: 'autos',
+    timestamp: new Date().toISOString(),
+  });
+}
+
+async function readJson(request) {
+  try {
+    const data = await request.json();
+    return data && typeof data === 'object' ? data : {};
+  } catch {
+    return {};
+  }
+}
+
+function trackUsage(ctx, env, workspaceId, startMs, readRows = 1, writeRows = 0) {
+  sharedAutosUsage.record(workspaceId, {
+    requests: 1,
+    cpuMs: Math.max(1, Date.now() - startMs),
+    d1ReadRows: readRows,
+    d1WriteRows: writeRows,
+  });
+  const promise = sharedAutosUsage.maybeFlush(env);
+  if (ctx?.waitUntil) ctx.waitUntil(promise);
+  else promise.catch(() => {});
+}
+
+function parseJsonSafe(raw, fallback) {
+  try {
+    const parsed = JSON.parse(raw || '');
+    return parsed ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function mapFlow(row, origin = '') {
+  return {
+    id: row.id,
+    flowCode: row.flow_code,
+    name: row.name,
+    description: row.description || '',
+    enabled: Number(row.enabled || 0) === 1,
+    triggerType: row.trigger_type || 'manual',
+    triggerConfig: parseJsonSafe(row.trigger_config_json, {}),
+    webhookUrl: origin ? `${origin}/wh/${encodeURIComponent(row.id)}` : `/wh/${encodeURIComponent(row.id)}`,
+    hasWebhookToken: Boolean(row.webhook_token_hash),
+    steps: parseJsonSafe(row.steps_json, []),
+    runCount: Number(row.run_count || 0),
+    lastRunAt: row.last_run_at ? Number(row.last_run_at) : null,
+    lastStatus: row.last_status || null,
+    createdBy: row.created_by || '',
+    createdAt: Number(row.created_at || 0),
+    updatedAt: Number(row.updated_at || 0),
+  };
+}
+
+function mapRun(row) {
+  return {
+    id: row.id,
+    flowId: row.flow_id,
+    flowName: row.flow_name || '',
+    triggerSource: row.trigger_source || 'manual',
+    status: row.status,
+    durationMs: Number(row.duration_ms || 0),
+    stepsExecuted: Number(row.steps_executed || 0),
+    triggerPayload: parseJsonSafe(row.trigger_payload_json, {}),
+    stepsLog: parseJsonSafe(row.steps_log_json, []),
+    errorMessage: row.error_message || '',
+    createdAt: Number(row.created_at || 0),
+  };
+}
+
+async function requireSession(request, env, { write = false } = {}) {
+  const session = await getSession(request, env);
+  if (!session) return { error: json({ error: 'Chưa đăng nhập CyberSMA SSO.' }, 401) };
+  const lifecycle = await getWorkspaceLifecycle(env.DB, session.workspaceId);
+  if (lifecycle !== 'active') return { error: json({ error: `Autos của workspace đang ${lifecycle}.` }, 503) };
+  if (write) {
+    if (!canEditFlows(session)) return { error: json({ error: 'Tài khoản Viewer chỉ có quyền xem quy trình và nhật ký.' }, 403) };
+    const allowed = await sharedAutosUsage.ensureAllowed(env, session.workspaceId);
+    if (!allowed) {
+      return {
+        error: json({
+          error: 'Workspace đã chạm 100% hạn mức tài nguyên. Bật x2 hạn mức trong CyberSMA Portal để tiếp tục.',
+          errorCode: 'WORKSPACE_QUOTA_EXCEEDED',
+        }, 429),
+      };
+    }
+  }
+  return { session };
+}
+
+async function nextFlowCode(db, workspaceId, nowSec) {
+  const settings = await db.prepare(
+    'SELECT next_seq FROM autos_workspace_settings WHERE workspace_id = ? LIMIT 1',
+  ).bind(workspaceId).first();
+  const seq = Math.max(1, Number(settings?.next_seq || 1));
+  await db.prepare(
+    'UPDATE autos_workspace_settings SET next_seq = ?, updated_at = ? WHERE workspace_id = ?',
+  ).bind(seq + 1, nowSec, workspaceId).run();
+  return `AUT-${String(seq).padStart(4, '0')}`;
+}
+
+async function countActiveFlows(db, workspaceId, excludeId = '') {
+  const res = excludeId
+    ? await db.prepare('SELECT COUNT(*) AS cnt FROM autos_flows WHERE workspace_id = ? AND enabled = 1 AND id != ?').bind(workspaceId, excludeId).first()
+    : await db.prepare('SELECT COUNT(*) AS cnt FROM autos_flows WHERE workspace_id = ? AND enabled = 1').bind(workspaceId).first();
+  return Number(res?.cnt || 0);
+}
+
+export async function handleRequest(request, env, ctx) {
+  const url = new URL(request.url);
+  const path = url.pathname;
+  const startMs = Date.now();
+
+  if (path === '/api/health') return healthResponse();
+
+  // --- Portal integration endpoints (Service Token) ---
+  if (path.startsWith('/api/integrations/portal/')) {
+    if (!isPortalServiceAuthorized(request, env)) {
+      return json({ error: 'Portal service chưa được xác thực' }, 401);
+    }
+    if (path === '/api/integrations/portal/health' && request.method === 'GET') return healthResponse();
+    const body = await readJson(request);
+    const workspaceId = String(body.workspaceId || '').trim();
+    try {
+      if (path === '/api/integrations/portal/lifecycle' && request.method === 'POST') {
+        return json(await setWorkspaceLifecycle(env.DB, workspaceId, String(body.action || 'resume'), String(body.workspaceSlug || '')));
+      }
+      if (path === '/api/integrations/portal/snapshot' && request.method === 'POST') {
+        return json(await exportWorkspaceSnapshot(env.DB, workspaceId));
+      }
+      if (path === '/api/integrations/portal/destroy' && request.method === 'POST') {
+        return json(await destroyWorkspaceData(env.DB, workspaceId));
+      }
+      if (path === '/api/integrations/portal/restore' && request.method === 'POST') {
+        return json(await restoreWorkspaceSnapshot(env.DB, workspaceId, body.snapshot));
+      }
+    } catch (err) {
+      return json({ error: err?.message || 'Portal operation failed' }, err?.status || 400);
+    }
+    return json({ error: 'Not found' }, 404);
+  }
+
+  // --- Future cross-SaaS event ingest endpoint (Desk / Pulse / IT Asset) ---
+  if (path === '/api/integrations/events/ingest' && request.method === 'POST') {
+    if (!isPortalServiceAuthorized(request, env)) {
+      return json({ error: 'Event service chưa được xác thực' }, 401);
+    }
+    const body = await readJson(request);
+    const workspaceId = String(body.workspaceId || '').trim();
+    const eventType = String(body.eventType || '').trim();
+    if (!workspaceId || !eventType) return json({ error: 'Thiếu workspaceId hoặc eventType.' }, 400);
+    const lifecycle = await getWorkspaceLifecycle(env.DB, workspaceId);
+    if (lifecycle !== 'active') return json({ ok: true, triggered: 0, skipped: lifecycle });
+    const depth = Number(request.headers.get('x-cybersma-autos-depth') || 0);
+    const flowsRes = await env.DB.prepare(
+      'SELECT * FROM autos_flows WHERE workspace_id = ? AND trigger_type = ? AND enabled = 1 LIMIT 20',
+    ).bind(workspaceId, eventType).all();
+    const flows = flowsRes?.results || [];
+    const results = [];
+    for (const flow of flows) {
+      try {
+        results.push(await executeFlow(env, workspaceId, flow, body.payload || {}, { triggerSource: eventType, depth }));
+      } catch (err) {
+        results.push({ ok: false, flowId: flow.id, status: 'failed', errorMessage: err?.message || 'error' });
+      }
+    }
+    trackUsage(ctx, env, workspaceId, startMs, 3 + flows.length, results.length * 2);
+    return json({ ok: true, triggered: results.length, results });
+  }
+
+  // --- Incoming public webhook endpoint ---
+  const whMatch = /^\/wh\/([^/]+)$/.exec(path);
+  if (whMatch && request.method === 'POST') {
+    const flowId = decodeURIComponent(whMatch[1]);
+    const slug = extractTenantAutosSlug(request);
+    if (!slug) return json({ error: 'Hostname Autos không hợp lệ.' }, 400);
+    const ws = await env.DB.prepare(
+      'SELECT workspace_id, lifecycle_status FROM autos_workspace_settings WHERE lower(workspace_slug) = lower(?) LIMIT 1',
+    ).bind(slug).first();
+    if (!ws || ws.lifecycle_status !== 'active') {
+      return json({ error: 'Workspace Autos không hoạt động.' }, 404);
+    }
+    const flow = await env.DB.prepare(
+      'SELECT * FROM autos_flows WHERE workspace_id = ? AND id = ? LIMIT 1',
+    ).bind(ws.workspace_id, flowId).first();
+    if (!flow) return json({ error: 'Không tìm thấy quy trình.' }, 404);
+    if (Number(flow.enabled || 0) !== 1) return json({ error: 'Quy trình đang tạm tắt.' }, 409);
+
+    const token = String(request.headers.get('x-autos-token') || url.searchParams.get('token') || '').trim();
+    const providedHash = token ? await sha256Hex(token) : '';
+    if (!flow.webhook_token_hash || !providedHash || !safeEqual(providedHash, flow.webhook_token_hash)) {
+      return json({ error: 'Webhook token không hợp lệ.' }, 401);
+    }
+
+    const depth = Number(request.headers.get('x-cybersma-autos-depth') || 0);
+    const payload = await readJson(request);
+    try {
+      const result = await executeFlow(env, ws.workspace_id, flow, payload, { triggerSource: 'webhook', depth });
+      trackUsage(ctx, env, ws.workspace_id, startMs, 3, 3);
+      return json(result, result.ok ? 200 : 502);
+    } catch (err) {
+      return json({ error: err?.message || 'Lỗi thực thi quy trình.' }, err?.status || 500);
+    }
+  }
+
+  // --- CyberSMA SSO ---
+  if (path === '/__autos_access' && request.method === 'GET') {
+    const access = url.searchParams.get('access') || '';
+    if (access) {
+      return Response.redirect(`${requestOrigin(request)}/__autos_sso_callback?access=${encodeURIComponent(access)}`, 302);
+    }
+    const startUrl = env.PLATFORM_SSO_START_URL;
+    if (!startUrl) return new Response('SSO Platform chưa được cấu hình', { status: 503 });
+    const target = new URL(startUrl);
+    target.searchParams.set('product', 'autos');
+    target.searchParams.set('return_to', `${requestOrigin(request)}/__autos_sso_callback`);
+    return Response.redirect(target.toString(), 302);
+  }
+  if (path === '/__autos_sso_callback' && request.method === 'GET') {
+    const access = url.searchParams.get('access') || '';
+    if (!access) return Response.redirect(`${requestOrigin(request)}/__autos_access`, 302);
+    try {
+      const identity = await verifyPlatformSsoToken(access, env);
+      const userId = await upsertSsoUser(env.DB, identity);
+      return await createSsoSessionResponse(identity, userId, env, '/');
+    } catch (err) {
+      return new Response(err?.message || 'SSO không thành công', { status: 401 });
+    }
+  }
+  if (path === '/api/auth/me' && request.method === 'GET') {
+    return json(publicAuthMe(await getSession(request, env)));
+  }
+  if (path === '/api/auth/logout' && request.method === 'POST') {
+    return new Response(JSON.stringify({ authenticated: false }), {
+      status: 200,
+      headers: {
+        'content-type': 'application/json; charset=utf-8',
+        'cache-control': 'no-store',
+        'set-cookie': clearSessionCookie(),
+      },
+    });
+  }
+
+  // --- Overview & Templates ---
+  if (path === '/api/overview' && request.method === 'GET') {
+    const auth = await requireSession(request, env);
+    if (auth.error) return auth.error;
+    const limits = getLimits(env);
+    const [activeFlows, runsToday, totalFlowsRes, totalConnsRes] = await Promise.all([
+      countActiveFlows(env.DB, auth.session.workspaceId),
+      countRunsToday(env.DB, auth.session.workspaceId),
+      env.DB.prepare('SELECT COUNT(*) AS cnt FROM autos_flows WHERE workspace_id = ?').bind(auth.session.workspaceId).first(),
+      env.DB.prepare('SELECT COUNT(*) AS cnt FROM autos_connections WHERE workspace_id = ?').bind(auth.session.workspaceId).first(),
+    ]);
+    return json({
+      workspaceSlug: auth.session.workspaceSlug || '',
+      limits,
+      metrics: {
+        activeFlows,
+        totalFlows: Number(totalFlowsRes?.cnt || 0),
+        runsToday,
+        connections: Number(totalConnsRes?.cnt || 0),
+      },
+    });
+  }
+  if (path === '/api/templates' && request.method === 'GET') {
+    const auth = await requireSession(request, env);
+    if (auth.error) return auth.error;
+    return json({ templates: AUTOS_TEMPLATES });
+  }
+
+  // --- Flows CRUD ---
+  if (path === '/api/flows' && request.method === 'GET') {
+    const auth = await requireSession(request, env);
+    if (auth.error) return auth.error;
+    const res = await env.DB.prepare(
+      'SELECT * FROM autos_flows WHERE workspace_id = ? ORDER BY updated_at DESC LIMIT 100',
+    ).bind(auth.session.workspaceId).all();
+    const origin = requestOrigin(request);
+    trackUsage(ctx, env, auth.session.workspaceId, startMs, 5, 0);
+    return json({ flows: (res?.results || []).map(row => mapFlow(row, origin)) });
+  }
+
+  if (path === '/api/flows' && request.method === 'POST') {
+    const auth = await requireSession(request, env, { write: true });
+    if (auth.error) return auth.error;
+    const body = await readJson(request);
+    const name = String(body.name || '').trim().slice(0, 140);
+    if (!name) return json({ error: 'Vui lòng nhập tên quy trình.' }, 400);
+    const triggerType = ALLOWED_TRIGGERS.has(body.triggerType) ? body.triggerType : 'webhook';
+    const steps = Array.isArray(body.steps) ? body.steps : [];
+    const wantEnabled = Boolean(body.enabled);
+    if (wantEnabled) {
+      const limits = getLimits(env);
+      const activeCount = await countActiveFlows(env.DB, auth.session.workspaceId);
+      if (activeCount >= limits.maxActiveFlows) {
+        return json({ error: `Workspace đã đạt giới hạn ${limits.maxActiveFlows} quy trình đang bật.` }, 409);
+      }
+    }
+    const nowSec = Math.floor(Date.now() / 1000);
+    const id = crypto.randomUUID();
+    const flowCode = await nextFlowCode(env.DB, auth.session.workspaceId, nowSec);
+    const rawWebhookToken = randomToken(24);
+    const webhookHash = await sha256Hex(rawWebhookToken);
+    await env.DB.prepare(`INSERT INTO autos_flows
+      (workspace_id, id, flow_code, name, description, enabled, trigger_type, trigger_config_json, webhook_token_hash, steps_json,
+       run_count, created_by, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`)
+      .bind(
+        auth.session.workspaceId, id, flowCode, name, String(body.description || '').trim().slice(0, 400),
+        wantEnabled ? 1 : 0, triggerType, JSON.stringify(body.triggerConfig || {}), webhookHash,
+        JSON.stringify(steps), auth.session.email, nowSec, nowSec,
+      ).run();
+    const row = await env.DB.prepare('SELECT * FROM autos_flows WHERE workspace_id = ? AND id = ? LIMIT 1').bind(auth.session.workspaceId, id).first();
+    trackUsage(ctx, env, auth.session.workspaceId, startMs, 2, 2);
+    return json({
+      ok: true,
+      flow: mapFlow(row, requestOrigin(request)),
+      webhookToken: rawWebhookToken,
+    }, 201);
+  }
+
+  const toggleMatch = /^\/api\/flows\/([^/]+)\/toggle$/.exec(path);
+  if (toggleMatch && request.method === 'POST') {
+    const auth = await requireSession(request, env, { write: true });
+    if (auth.error) return auth.error;
+    const id = decodeURIComponent(toggleMatch[1]);
+    const existing = await env.DB.prepare('SELECT id, enabled FROM autos_flows WHERE workspace_id = ? AND id = ? LIMIT 1').bind(auth.session.workspaceId, id).first();
+    if (!existing) return json({ error: 'Không tìm thấy quy trình.' }, 404);
+    const body = await readJson(request);
+    const nextEnabled = body.enabled !== undefined ? Boolean(body.enabled) : Number(existing.enabled || 0) !== 1;
+    if (nextEnabled) {
+      const limits = getLimits(env);
+      const activeCount = await countActiveFlows(env.DB, auth.session.workspaceId, id);
+      if (activeCount >= limits.maxActiveFlows) {
+        return json({ error: `Workspace đã đạt giới hạn ${limits.maxActiveFlows} quy trình đang bật.` }, 409);
+      }
+    }
+    await env.DB.prepare('UPDATE autos_flows SET enabled = ?, updated_at = ? WHERE workspace_id = ? AND id = ?')
+      .bind(nextEnabled ? 1 : 0, Math.floor(Date.now() / 1000), auth.session.workspaceId, id).run();
+    trackUsage(ctx, env, auth.session.workspaceId, startMs, 1, 1);
+    return json({ ok: true, id, enabled: nextEnabled });
+  }
+
+  const rotateMatch = /^\/api\/flows\/([^/]+)\/rotate-webhook$/.exec(path);
+  if (rotateMatch && request.method === 'POST') {
+    const auth = await requireSession(request, env, { write: true });
+    if (auth.error) return auth.error;
+    const id = decodeURIComponent(rotateMatch[1]);
+    const existing = await env.DB.prepare('SELECT id FROM autos_flows WHERE workspace_id = ? AND id = ? LIMIT 1').bind(auth.session.workspaceId, id).first();
+    if (!existing) return json({ error: 'Không tìm thấy quy trình.' }, 404);
+    const rawWebhookToken = randomToken(24);
+    const webhookHash = await sha256Hex(rawWebhookToken);
+    await env.DB.prepare('UPDATE autos_flows SET webhook_token_hash = ?, updated_at = ? WHERE workspace_id = ? AND id = ?')
+      .bind(webhookHash, Math.floor(Date.now() / 1000), auth.session.workspaceId, id).run();
+    return json({ ok: true, id, webhookToken: rawWebhookToken, webhookUrl: `${requestOrigin(request)}/wh/${encodeURIComponent(id)}` });
+  }
+
+  const testMatch = /^\/api\/flows\/([^/]+)\/test$/.exec(path);
+  if (testMatch && request.method === 'POST') {
+    const auth = await requireSession(request, env, { write: true });
+    if (auth.error) return auth.error;
+    const id = decodeURIComponent(testMatch[1]);
+    const flow = await env.DB.prepare('SELECT * FROM autos_flows WHERE workspace_id = ? AND id = ? LIMIT 1').bind(auth.session.workspaceId, id).first();
+    if (!flow) return json({ error: 'Không tìm thấy quy trình.' }, 404);
+    const body = await readJson(request);
+    const payload = body.payload && typeof body.payload === 'object' ? body.payload : {
+      title: 'Sự kiện chạy thử từ CyberSMA Autos',
+      message: 'Kiểm tra kết nối và các bước trong quy trình.',
+      severity: 'high',
+      fullName: auth.session.name || 'IT Admin',
+      email: auth.session.email,
+    };
+    try {
+      const result = await executeFlow(env, auth.session.workspaceId, flow, payload, { triggerSource: 'test', depth: 0 });
+      trackUsage(ctx, env, auth.session.workspaceId, startMs, 3, 3);
+      return json(result);
+    } catch (err) {
+      return json({ error: err?.message || 'Lỗi chạy thử quy trình.' }, err?.status || 500);
+    }
+  }
+
+  const flowMatch = /^\/api\/flows\/([^/]+)$/.exec(path);
+  if (flowMatch) {
+    const id = decodeURIComponent(flowMatch[1]);
+    if (request.method === 'GET') {
+      const auth = await requireSession(request, env);
+      if (auth.error) return auth.error;
+      const row = await env.DB.prepare('SELECT * FROM autos_flows WHERE workspace_id = ? AND id = ? LIMIT 1').bind(auth.session.workspaceId, id).first();
+      if (!row) return json({ error: 'Không tìm thấy quy trình.' }, 404);
+      return json({ flow: mapFlow(row, requestOrigin(request)) });
+    }
+    if (request.method === 'PUT') {
+      const auth = await requireSession(request, env, { write: true });
+      if (auth.error) return auth.error;
+      const existing = await env.DB.prepare('SELECT * FROM autos_flows WHERE workspace_id = ? AND id = ? LIMIT 1').bind(auth.session.workspaceId, id).first();
+      if (!existing) return json({ error: 'Không tìm thấy quy trình.' }, 404);
+      const body = await readJson(request);
+      const name = String(body.name ?? existing.name).trim().slice(0, 140);
+      if (!name) return json({ error: 'Tên quy trình không được để trống.' }, 400);
+      const triggerType = ALLOWED_TRIGGERS.has(body.triggerType) ? body.triggerType : existing.trigger_type;
+      const steps = Array.isArray(body.steps) ? body.steps : parseJsonSafe(existing.steps_json, []);
+      await env.DB.prepare(`UPDATE autos_flows
+        SET name = ?, description = ?, trigger_type = ?, trigger_config_json = ?, steps_json = ?, updated_at = ?
+        WHERE workspace_id = ? AND id = ?`)
+        .bind(
+          name,
+          String(body.description ?? existing.description).trim().slice(0, 400),
+          triggerType,
+          JSON.stringify(body.triggerConfig ?? parseJsonSafe(existing.trigger_config_json, {})),
+          JSON.stringify(steps),
+          Math.floor(Date.now() / 1000),
+          auth.session.workspaceId,
+          id,
+        ).run();
+      const updated = await env.DB.prepare('SELECT * FROM autos_flows WHERE workspace_id = ? AND id = ? LIMIT 1').bind(auth.session.workspaceId, id).first();
+      trackUsage(ctx, env, auth.session.workspaceId, startMs, 1, 1);
+      return json({ ok: true, flow: mapFlow(updated, requestOrigin(request)) });
+    }
+    if (request.method === 'DELETE') {
+      const auth = await requireSession(request, env, { write: true });
+      if (auth.error) return auth.error;
+      await env.DB.batch([
+        env.DB.prepare('DELETE FROM autos_runs WHERE workspace_id = ? AND flow_id = ?').bind(auth.session.workspaceId, id),
+        env.DB.prepare('DELETE FROM autos_flows WHERE workspace_id = ? AND id = ?').bind(auth.session.workspaceId, id),
+      ]);
+      trackUsage(ctx, env, auth.session.workspaceId, startMs, 1, 2);
+      return json({ ok: true, deleted: true });
+    }
+  }
+
+  // --- Runs (7-day retention) ---
+  if (path === '/api/runs' && request.method === 'GET') {
+    const auth = await requireSession(request, env);
+    if (auth.error) return auth.error;
+    const flowId = url.searchParams.get('flowId') || '';
+    const res = flowId
+      ? await env.DB.prepare('SELECT * FROM autos_runs WHERE workspace_id = ? AND flow_id = ? ORDER BY created_at DESC LIMIT 100').bind(auth.session.workspaceId, flowId).all()
+      : await env.DB.prepare('SELECT * FROM autos_runs WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 100').bind(auth.session.workspaceId).all();
+    trackUsage(ctx, env, auth.session.workspaceId, startMs, 10, 0);
+    return json({ runs: (res?.results || []).map(mapRun) });
+  }
+
+  // --- Connections (AES-256-GCM encrypted at rest; secrets never returned to UI) ---
+  if (path === '/api/connections' && request.method === 'GET') {
+    const auth = await requireSession(request, env);
+    if (auth.error) return auth.error;
+    const res = await env.DB.prepare(
+      'SELECT id, name, kind, created_by, created_at, updated_at FROM autos_connections WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 50',
+    ).bind(auth.session.workspaceId).all();
+    return json({
+      connections: (res?.results || []).map(r => ({
+        id: r.id, name: r.name, kind: r.kind, createdBy: r.created_by,
+        createdAt: Number(r.created_at || 0), updatedAt: Number(r.updated_at || 0),
+      })),
+    });
+  }
+  if (path === '/api/connections' && request.method === 'POST') {
+    const auth = await requireSession(request, env, { write: true });
+    if (auth.error) return auth.error;
+    const body = await readJson(request);
+    const name = String(body.name || '').trim().slice(0, 120);
+    const kind = ALLOWED_CONN_KINDS.has(body.kind) ? body.kind : 'http';
+    const rawUrl = String(body.url || '').trim();
+    if (!name || !rawUrl) return json({ error: 'Vui lòng nhập tên kết nối và URL HTTPS.' }, 400);
+    const safe = isSafeExternalUrl(rawUrl);
+    if (!safe.ok) return json({ error: safe.reason }, 400);
+    const secret = env.AUTOS_ENCRYPTION_KEY || env.AUTOS_SESSION_SECRET;
+    const enc = await encryptJson({
+      url: safe.url,
+      bearerToken: String(body.bearerToken || '').trim(),
+      chatId: String(body.chatId || '').trim(),
+    }, secret);
+    const id = crypto.randomUUID();
+    const nowSec = Math.floor(Date.now() / 1000);
+    await env.DB.prepare(`INSERT INTO autos_connections
+      (workspace_id, id, name, kind, config_encrypted, config_iv, created_by, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .bind(auth.session.workspaceId, id, name, kind, enc.ciphertext, enc.iv, auth.session.email, nowSec, nowSec).run();
+    return json({ ok: true, connection: { id, name, kind, createdBy: auth.session.email, createdAt: nowSec } }, 201);
+  }
+  const connMatch = /^\/api\/connections\/([^/]+)$/.exec(path);
+  if (connMatch && request.method === 'DELETE') {
+    const auth = await requireSession(request, env, { write: true });
+    if (auth.error) return auth.error;
+    await env.DB.prepare('DELETE FROM autos_connections WHERE workspace_id = ? AND id = ?')
+      .bind(auth.session.workspaceId, decodeURIComponent(connMatch[1])).run();
+    return json({ ok: true, deleted: true });
+  }
+
+  if (path.startsWith('/api/')) return json({ error: 'Not found' }, 404);
+  return env.ASSETS.fetch(request);
+}
+
+export default {
+  fetch: handleRequest,
+};

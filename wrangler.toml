@@ -1,0 +1,32 @@
+name = "cybersma-autos"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[assets]
+binding = "ASSETS"
+directory = "./public"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*", "/__autos_access", "/__autos_sso_callback", "/wh/*"]
+
+[vars]
+PRODUCT_CODE = "autos"
+PRODUCT_PREFIX = "autos"
+PLATFORM_SSO_START_URL = "https://cybersma.org/api/auth/sso/start"
+PLATFORM_SSO_VERIFY_URL = "https://cybersma.org/api/internal/autos/sso/verify"
+PLATFORM_USAGE_INGEST_URL = "https://cybersma.org/api/internal/usage/ingest"
+PLATFORM_USAGE_STATUS_URL = "https://cybersma.org/api/internal/usage/status"
+MAX_ACTIVE_FLOWS = "20"
+MAX_RUNS_PER_DAY = "1000"
+LOG_RETENTION_DAYS = "7"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "cybersma-saas-shared"
+database_id = "f7b15248-1218-4fc4-bcbb-0ddc1a49adb6"
+migrations_dir = "migrations"
+migrations_table = "autos_d1_migrations"
+
+[[services]]
+binding = "PLATFORM_SERVICE"
+service = "cybersma-platform"

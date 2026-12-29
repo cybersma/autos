@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CyberSMA Autos — Tự động hóa quy trình</title>
+  <link rel="stylesheet" href="app.css?v=1">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">A</div>
+      <div>
+        <strong>CyberSMA Autos</strong>
+        <small id="workspace-badge">Tự động hóa quy trình</small>
+      </div>
+    </div>
+    <nav class="top-nav" id="main-nav" hidden>
+      <button type="button" class="tab-btn is-active" data-tab="flows">Quy trình</button>
+      <button type="button" class="tab-btn" data-tab="connections">Kết nối</button>
+      <button type="button" class="tab-btn" data-tab="runs">Nhật ký chạy</button>
+    </nav>
+    <div class="top-auth">
+      <a class="btn-primary btn-sm" id="sso-login-btn" href="/__autos_access">Đăng nhập CyberSMA SSO</a>
+      <div id="user-box" class="user-box" hidden>
+        <span id="user-name">User</span>
+        <button type="button" class="btn-ghost btn-sm" id="logout-btn">Đăng xuất</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Login Screen -->
+    <section id="view-login" class="card narrow">
+      <h1>CyberSMA Autos</h1>
+      <p class="muted">Tự động hóa quy trình 100% tiếng Việt cho hệ sinh thái CyberSMA: Webhook, Slack, Discord, Telegram, Email Microsoft 365 và Ticket IT Asset.</p>
+      <div class="feature-grid">
+        <div class="feature-item"><strong>20 quy trình</strong><span>Đang bật đồng thời / workspace</span></div>
+        <div class="feature-item"><strong>Không giới hạn</strong><span>Số bước hành động mỗi quy trình</span></div>
+        <div class="feature-item"><strong>1.000 lượt / ngày</strong><span>Lịch sử chạy lưu tự động 7 ngày</span></div>
+      </div>
+      <a class="btn-primary" href="/__autos_access">Đăng nhập bằng CyberSMA SSO</a>
+    </section>
+
+    <!-- Authenticated App -->
+    <div id="app-shell" hidden>
+      <div class="metrics" id="overview-metrics"></div>
+
+      <!-- Flows Tab -->
+      <section id="tab-flows" class="flow-layout">
+        <div class="card">
+          <div class="panel-head">
+            <h2>Danh sách quy trình</h2>
+            <button type="button" class="btn-primary btn-sm" id="new-flow-btn" hidden>+ Tạo quy trình</button>
+          </div>
+          <div id="template-picker" class="template-box" hidden>
+            <strong>Mẫu tạo nhanh (1-click):</strong>
+            <div id="template-list" class="template-list"></div>
+          </div>
+          <div id="flow-list" class="flow-list"></div>
+        </div>
+
+        <div class="card" id="flow-editor-card">
+          <p class="muted">Chọn một quy trình bên trái hoặc bấm <strong>+ Tạo quy trình</strong> để cấu hình.</p>
+        </div>
+      </section>
+
+      <!-- Connections Tab -->
+      <section id="tab-connections" class="card" hidden>
+        <div class="panel-head">
+          <div>
+            <h2>Kết nối bảo mật (AES-256-GCM)</h2>
+            <p class="muted">Lưu Webhook URL, Bearer Token hoặc Telegram Chat ID dạng mã hóa. Khóa bí mật không bao giờ hiển thị lại trên trình duyệt.</p>
+          </div>
+        </div>
+        <form id="conn-form" class="conn-form" hidden>
+          <input name="name" placeholder="Tên kết nối (vd: Slack kênh IT)" required maxlength="120">
+          <select name="kind">
+            <option value="slack">Slack Webhook</option>
+            <option value="discord">Discord Webhook</option>
+            <option value="telegram">Telegram Bot API</option>
+            <option value="n8n">n8n Webhook</option>
+            <option value="http">HTTP / REST API</option>
+          </select>
+          <input name="url" type="url" placeholder="https://hooks.slack.com/services/..." required>
+          <input name="bearerToken" type="password" placeholder="Bearer Token (tùy chọn)">
+          <input name="chatId" placeholder="Telegram Chat ID (tùy chọn)">
+          <button type="submit" class="btn-primary btn-sm">Lưu kết nối</button>
+        </form>
+        <div id="conn-list" class="list-stack"></div>
+      </section>
+
+      <!-- Runs Tab -->
+      <section id="tab-runs" class="card" hidden>
+        <div class="panel-head">
+          <div>
+            <h2>Nhật ký chạy (7 ngày gần nhất)</h2>
+            <p class="muted">Hiển thị tối đa 100 lượt chạy gần nhất và chi tiết từng bước thực thi.</p>
+          </div>
+          <button type="button" class="btn-ghost btn-sm" id="refresh-runs-btn">Làm mới</button>
+        </div>
+        <div id="runs-list" class="list-stack"></div>
+      </section>
+    </div>
+  </main>
+
+  <div id="toast" class="toast" hidden></div>
+  <script src="app.js?v=1" defer></script>
+</body>
+</html>
