@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>CyberSMA Autos — Tự động hóa quy trình</title>
-  <link rel="stylesheet" href="app.css?v=1">
+  <link rel="stylesheet" href="app.css?v=2">
 </head>
 <body>
   <header class="topbar">
@@ -17,6 +17,7 @@
     </div>
     <nav class="top-nav" id="main-nav" hidden>
       <button type="button" class="tab-btn is-active" data-tab="flows">Quy trình</button>
+      <button type="button" class="tab-btn" data-tab="datastore">Kho biến</button>
       <button type="button" class="tab-btn" data-tab="connections">Kết nối</button>
       <button type="button" class="tab-btn" data-tab="runs">Nhật ký chạy</button>
     </nav>
@@ -33,10 +34,10 @@
     <!-- Login Screen -->
     <section id="view-login" class="card narrow">
       <h1>CyberSMA Autos</h1>
-      <p class="muted">Tự động hóa quy trình 100% tiếng Việt cho hệ sinh thái CyberSMA: Webhook, Slack, Discord, Telegram, Email Microsoft 365 và Ticket IT Asset.</p>
+      <p class="muted">Trình dựng quy trình kéo-thả kiểu Make.com, 100% tiếng Việt: Router đa nhánh, Iterator/Aggregator, Data Store, Text Parser, Ngày giờ VN, Email M365, Webhook &amp; Ticket IT Asset.</p>
       <div class="feature-grid">
         <div class="feature-item"><strong>20 quy trình</strong><span>Đang bật đồng thời / workspace</span></div>
-        <div class="feature-item"><strong>Không giới hạn</strong><span>Số bước hành động mỗi quy trình</span></div>
+        <div class="feature-item"><strong>Không giới hạn</strong><span>Số node &amp; nhánh mỗi quy trình</span></div>
         <div class="feature-item"><strong>1.000 lượt / ngày</strong><span>Lịch sử chạy lưu tự động 7 ngày</span></div>
       </div>
       <a class="btn-primary" href="/__autos_access">Đăng nhập bằng CyberSMA SSO</a>
@@ -46,23 +47,82 @@
     <div id="app-shell" hidden>
       <div class="metrics" id="overview-metrics"></div>
 
-      <!-- Flows Tab -->
-      <section id="tab-flows" class="flow-layout">
-        <div class="card">
+      <!-- Flows Visual Builder Tab -->
+      <section id="tab-flows" class="builder-shell">
+        <aside class="card builder-sidebar">
           <div class="panel-head">
-            <h2>Danh sách quy trình</h2>
-            <button type="button" class="btn-primary btn-sm" id="new-flow-btn" hidden>+ Tạo quy trình</button>
+            <h2>Quy trình</h2>
+            <button type="button" class="btn-primary btn-sm" id="new-flow-btn" hidden>+ Mới</button>
           </div>
-          <div id="template-picker" class="template-box" hidden>
-            <strong>Mẫu tạo nhanh (1-click):</strong>
+          <details id="template-picker" class="template-box" hidden>
+            <summary><strong>Mẫu tạo nhanh (7 mẫu)</strong></summary>
             <div id="template-list" class="template-list"></div>
-          </div>
+          </details>
           <div id="flow-list" class="flow-list"></div>
+        </aside>
+
+        <div class="card canvas-card">
+          <div class="canvas-toolbar">
+            <div class="inline-row">
+              <strong id="canvas-flow-title">Chọn hoặc tạo quy trình</strong>
+              <span id="canvas-flow-badges" class="badges"></span>
+            </div>
+            <div class="inline-row" id="canvas-controls" hidden>
+              <button type="button" class="btn-ghost btn-sm" id="zoom-out-btn" title="Thu nhỏ">-</button>
+              <span id="zoom-label" class="zoom-label">100%</span>
+              <button type="button" class="btn-ghost btn-sm" id="zoom-in-btn" title="Phóng to">+</button>
+              <button type="button" class="btn-ghost btn-sm" id="auto-layout-btn">Sắp xếp gọn</button>
+              <select id="add-node-type" class="compact-select" aria-label="Chọn loại node"></select>
+              <button type="button" class="btn-ghost btn-sm" id="add-node-btn">+ Thêm Node</button>
+              <button type="button" class="btn-info btn-sm" id="test-flow-btn">Chạy thử</button>
+              <button type="button" class="btn-ghost btn-sm" id="toggle-flow-btn">Bật/Tắt</button>
+              <button type="button" class="btn-primary btn-sm" id="save-flow-btn">Lưu</button>
+              <button type="button" class="btn-danger btn-sm" id="delete-flow-btn">Xóa</button>
+            </div>
+          </div>
+
+          <div class="canvas-viewport" id="canvas-viewport">
+            <div class="canvas-stage" id="canvas-stage">
+              <svg id="canvas-edges" class="canvas-edges" width="2200" height="1200"></svg>
+              <div id="canvas-edge-pills" class="canvas-edge-pills"></div>
+              <div id="canvas-nodes" class="canvas-nodes"></div>
+            </div>
+            <div id="canvas-empty" class="canvas-empty">
+              Chọn một quy trình bên trái hoặc bấm <strong>+ Mới</strong> để mở Visual Canvas kéo-thả kiểu Make.
+            </div>
+          </div>
+
+          <div class="canvas-legend">
+            <span class="legend-dot trigger"></span> Trigger / CyberSMA
+            <span class="legend-dot flow"></span> Điều phối (Router / Iterator / Aggregator)
+            <span class="legend-dot data"></span> Dữ liệu (Data Store / Parser / Date / Var)
+            <span class="legend-dot ext"></span> Hành động (Email / HTTP / Ticket)
+            <small class="muted" style="margin:0 0 0 auto">Kéo bubble để di chuyển · Bấm <b>+</b> trên bubble để nối nhánh · Bấm nhãn giữa dây để đặt Filter</small>
+          </div>
         </div>
 
-        <div class="card" id="flow-editor-card">
-          <p class="muted">Chọn một quy trình bên trái hoặc bấm <strong>+ Tạo quy trình</strong> để cấu hình.</p>
+        <aside class="card inspector-card" id="inspector-card">
+          <h3>Cấu hình</h3>
+          <p class="muted">Bấm vào một Node, Trigger hoặc nhãn giữa dây nối trên Canvas để cấu hình chi tiết.</p>
+        </aside>
+      </section>
+
+      <!-- Data Store Tab -->
+      <section id="tab-datastore" class="card" hidden>
+        <div class="panel-head">
+          <div>
+            <h2>Kho biến (Data Store)</h2>
+            <p class="muted">Bộ nhớ key/value bền vững dùng chung giữa các lần chạy (chống spam cảnh báo, bộ đếm, ánh xạ ID). Tối đa 500 khóa / workspace.</p>
+          </div>
+          <button type="button" class="btn-ghost btn-sm" id="refresh-ds-btn">Làm mới</button>
         </div>
+        <form id="ds-form" class="conn-form" hidden>
+          <input name="key" placeholder="Khóa (vd: alert:vpn)" required maxlength="160">
+          <input name="value" placeholder="Giá trị (chuỗi hoặc JSON)" required>
+          <input name="ttlSeconds" type="number" min="0" placeholder="TTL giây (0 = không hết hạn)">
+          <button type="submit" class="btn-primary btn-sm">Lưu khóa</button>
+        </form>
+        <div id="ds-list" class="list-stack"></div>
       </section>
 
       <!-- Connections Tab -->
@@ -95,7 +155,7 @@
         <div class="panel-head">
           <div>
             <h2>Nhật ký chạy (7 ngày gần nhất)</h2>
-            <p class="muted">Hiển thị tối đa 100 lượt chạy gần nhất và chi tiết từng bước thực thi.</p>
+            <p class="muted">Hiển thị tối đa 100 lượt chạy gần nhất và chi tiết từng node thực thi.</p>
           </div>
           <button type="button" class="btn-ghost btn-sm" id="refresh-runs-btn">Làm mới</button>
         </div>
@@ -105,6 +165,6 @@
   </main>
 
   <div id="toast" class="toast" hidden></div>
-  <script src="app.js?v=1" defer></script>
+  <script src="app.js?v=2" defer></script>
 </body>
 </html>

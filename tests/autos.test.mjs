@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 import { mapWorkspaceRole } from '../src/auth.js';
 import { buildSessionCookie, decryptJson, encryptJson, signSession } from '../src/crypto.js';
-import { executeFlow, isSafeExternalUrl, renderTemplate } from '../src/engine.js';
+import { datastoreOp, executeFlow, isSafeExternalUrl, normalizeFlowGraph, renderTemplate } from '../src/engine.js';
 import { handleRequest } from '../src/index.js';
 import { destroyWorkspaceData, exportWorkspaceSnapshot, restoreWorkspaceSnapshot, setWorkspaceLifecycle } from '../src/lifecycle.js';
 
@@ -14,10 +14,45 @@ function createMemoryD1() {
     ['autos_connections', []],
     ['autos_flows', []],
     ['autos_runs', []],
+    ['autos_datastore', []],
   ]);
 
   function exec(sql, bindings) {
     const q = sql.replace(/\s+/g, ' ').trim();
+    if (q.startsWith('SELECT store_key, value_json, expires_at, updated_at FROM autos_datastore WHERE workspace_id = ? AND store_key = ?')) {
+      const row = tables.get('autos_datastore').find(r => r.workspace_id === bindings[0] && r.store_key === bindings[1]);
+      return { results: row ? [{ ...row }] : [], meta: { changes: 0 } };
+    }
+    if (q.startsWith('SELECT store_key, value_json, expires_at, updated_at FROM autos_datastore WHERE workspace_id = ? ORDER BY')) {
+      return { results: tables.get('autos_datastore').filter(r => r.workspace_id === bindings[0]).map(r => ({ ...r })), meta: { changes: 0 } };
+    }
+    if (q.startsWith('SELECT store_key FROM autos_datastore WHERE workspace_id = ? AND store_key = ?')) {
+      const row = tables.get('autos_datastore').find(r => r.workspace_id === bindings[0] && r.store_key === bindings[1]);
+      return { results: row ? [{ store_key: row.store_key }] : [], meta: { changes: 0 } };
+    }
+    if (q.startsWith('SELECT COUNT(*) AS cnt FROM autos_datastore WHERE workspace_id = ?')) {
+      return { results: [{ cnt: tables.get('autos_datastore').filter(r => r.workspace_id === bindings[0]).length }], meta: { changes: 0 } };
+    }
+    if (q.startsWith('INSERT INTO autos_datastore')) {
+      const list = tables.get('autos_datastore');
+      const idx = list.findIndex(r => r.workspace_id === bindings[0] && r.store_key === bindings[1]);
+      const row = {
+        workspace_id: bindings[0],
+        store_key: bindings[1],
+        value_json: bindings[2],
+        expires_at: bindings[3],
+        updated_at: bindings[4],
+      };
+      if (idx >= 0) list[idx] = row;
+      else list.push(row);
+      return { results: [], meta: { changes: 1 } };
+    }
+    if (q.startsWith('DELETE FROM autos_datastore WHERE workspace_id = ? AND store_key = ?')) {
+      const list = tables.get('autos_datastore');
+      const kept = list.filter(r => !(r.workspace_id === bindings[0] && r.store_key === bindings[1]));
+      tables.set('autos_datastore', kept);
+      return { results: [], meta: { changes: list.length - kept.length } };
+    }
     if (q.startsWith('SELECT lifecycle_status FROM autos_workspace_settings')) {
       const row = tables.get('autos_workspace_settings').find(r => r.workspace_id === bindings[0]);
       return { results: row ? [{ lifecycle_status: row.lifecycle_status }] : [], meta: { changes: 0 } };
@@ -353,4 +388,229 @@ test('Autos enforces 20 active flows cap, 1000 runs/day cap, webhook auth, encry
   assert.equal(db.__tables.get('autos_runs').length, 0);
   const restored = await restoreWorkspaceSnapshot(db, 'ws_mkt', snap.snapshot);
   assert.equal(restored.restoredCounts.autos_flows, 20);
+});
+
+test('v2 Graph router, edge filters, fallback branch, and legacy steps normalization', async () => {
+  const db = createMemoryD1();
+  const env = makeEnv(db);
+  await setWorkspaceLifecycle(db, 'ws_mkt', 'resume', 'mkt');
+  const now = 1_800_000_000;
+
+  // Legacy linear array normalizes to v2 graph cleanly
+  const legacyGraph = normalizeFlowGraph([
+    { type: 'transform', name: 'S1', output: { ok: true } },
+    { type: 'set_variable', name: 'S2', key: 'flag', value: 'yes' },
+  ]);
+  assert.equal(legacyGraph.version, 2);
+  assert.equal(legacyGraph.nodes.length, 2);
+  assert.equal(legacyGraph.edges[0].source, 'trigger');
+  assert.equal(legacyGraph.edges[1].source, legacyGraph.nodes[0].id);
+
+  // Router with high/urgent filter branch + fallback branch
+  const routerFlow = {
+    id: 'f-router',
+    name: 'Router Flow',
+    graph: {
+      version: 2,
+      triggerUi: { x: 80, y: 200 },
+      nodes: [
+        { id: 'r1', type: 'router', name: 'Phân loại', ui: { x: 260, y: 200 }, config: {} },
+        { id: 'urg', type: 'transform', name: 'Khẩn cấp', ui: { x: 460, y: 120 }, config: { output: { lane: 'urgent' } } },
+        { id: 'norm', type: 'transform', name: 'Thông thường', ui: { x: 460, y: 280 }, config: { output: { lane: 'normal' } } },
+      ],
+      edges: [
+        { id: 'e1', source: 'trigger', target: 'r1' },
+        { id: 'e2', source: 'r1', target: 'urg', filter: { field: 'trigger.severity', operator: 'in', value: 'high,urgent' } },
+        { id: 'e3', source: 'r1', target: 'norm', isFallback: true },
+      ],
+    },
+  };
+  db.__tables.get('autos_flows').push({ workspace_id: 'ws_mkt', id: 'f-router', name: 'Router Flow', run_count: 0 });
+
+  const highRun = await executeFlow(env, 'ws_mkt', routerFlow, { severity: 'urgent' }, { nowSec: now });
+  assert.equal(highRun.ok, true);
+  assert.equal(highRun.stepsLog.some(s => s.nodeId === 'urg'), true);
+  assert.equal(highRun.stepsLog.some(s => s.nodeId === 'norm'), false);
+
+  const lowRun = await executeFlow(env, 'ws_mkt', routerFlow, { severity: 'low' }, { nowSec: now });
+  assert.equal(lowRun.ok, true);
+  assert.equal(lowRun.stepsLog.some(s => s.nodeId === 'urg'), false);
+  assert.equal(lowRun.stepsLog.some(s => s.nodeId === 'norm'), true);
+});
+
+test('v2 Iterator + Aggregator loop, Text Parser, Date/Time, and Set Variable nodes', async () => {
+  const db = createMemoryD1();
+  const env = makeEnv(db);
+  await setWorkspaceLifecycle(db, 'ws_mkt', 'resume', 'mkt');
+  const now = 1_800_000_000;
+
+  const flow = {
+    id: 'f-iter',
+    name: 'Digest Flow',
+    graph: {
+      version: 2,
+      nodes: [
+        { id: 'dt', type: 'date_time', name: 'Giờ VN', config: { timezone: 'Asia/Ho_Chi_Minh' } },
+        { id: 'tp', type: 'text_parser', name: 'Regex', config: { operation: 'regex_extract', input: '{{trigger.raw}}', pattern: '(TCK-\\d+)' } },
+        { id: 'tp2', type: 'text_parser', name: 'Replace', config: { operation: 'replace', input: '{{trigger.raw}}', pattern: 'lỗi', replacement: 'sự cố' } },
+        { id: 'tp3', type: 'text_parser', name: 'Split', config: { operation: 'split', input: '{{trigger.tags}}', separator: ',' } },
+        { id: 'sv', type: 'set_variable', name: 'Set var', config: { key: 'ticketCode', value: '{{nodes.tp.data.value}}' } },
+        { id: 'it', type: 'iterator', name: 'Lặp tags', config: { arrayField: 'nodes.tp3.data.items' } },
+        { id: 'fmt', type: 'transform', name: 'Định dạng dòng', config: { output: { line: '{{vars.ticketCode}}#{{index}}:{{item}}' } } },
+        { id: 'agg', type: 'aggregator', name: 'Gom digest', config: { separator: ' | ', itemTemplate: '{{item.line}}' } },
+      ],
+      edges: [
+        { id: 'e1', source: 'trigger', target: 'dt' },
+        { id: 'e2', source: 'dt', target: 'tp' },
+        { id: 'e3', source: 'tp', target: 'tp2' },
+        { id: 'e4', source: 'tp2', target: 'tp3' },
+        { id: 'e5', source: 'tp3', target: 'sv' },
+        { id: 'e6', source: 'sv', target: 'it' },
+        { id: 'e7', source: 'it', target: 'fmt' },
+        { id: 'e8', source: 'fmt', target: 'agg' },
+      ],
+    },
+  };
+  db.__tables.get('autos_flows').push({ workspace_id: 'ws_mkt', id: 'f-iter', name: 'Digest Flow', run_count: 0 });
+
+  const res = await executeFlow(env, 'ws_mkt', flow, { raw: 'Cảnh báo lỗi TCK-1234', tags: 'vpn, wifi, lan' }, { nowSec: now });
+  assert.equal(res.ok, true);
+  assert.equal(res.stepsLog.find(s => s.nodeId === 'dt').data.timezone, 'Asia/Ho_Chi_Minh');
+  assert.equal(res.stepsLog.find(s => s.nodeId === 'tp').data.value, 'TCK-1234');
+  assert.equal(res.stepsLog.find(s => s.nodeId === 'tp2').data.text, 'Cảnh báo sự cố TCK-1234');
+  assert.deepEqual(res.stepsLog.find(s => s.nodeId === 'tp3').data.items, ['vpn', 'wifi', 'lan']);
+  assert.equal(res.stepsLog.find(s => s.nodeId === 'agg').data.text, 'TCK-1234#0:vpn | TCK-1234#1:wifi | TCK-1234#2:lan');
+});
+
+test('Data Store ops (set/get/increment/delete/TTL expiry), /api/datastore CRUD, and snapshot inclusion', async () => {
+  const db = createMemoryD1();
+  const env = makeEnv(db);
+  await setWorkspaceLifecycle(db, 'ws_mkt', 'resume', 'mkt');
+  const cookie = await adminCookie(env);
+  const now = 1_800_000_000;
+
+  // Set with TTL, get, expire, increment, delete
+  await datastoreOp(db, 'ws_mkt', { operation: 'set', key: 'dedup:1', value: 'seen', ttlSeconds: 60 }, now);
+  const got = await datastoreOp(db, 'ws_mkt', { operation: 'get', key: 'dedup:1' }, now + 10);
+  assert.equal(got.exists, true);
+  assert.equal(got.value, 'seen');
+
+  const expired = await datastoreOp(db, 'ws_mkt', { operation: 'get', key: 'dedup:1' }, now + 61);
+  assert.equal(expired.exists, false);
+  assert.equal(expired.value, null);
+  assert.equal(expired.expired, true);
+
+  const inc1 = await datastoreOp(db, 'ws_mkt', { operation: 'increment', key: 'cnt:1', delta: 2 }, now);
+  const inc2 = await datastoreOp(db, 'ws_mkt', { operation: 'increment', key: 'cnt:1', delta: 3 }, now);
+  assert.equal(inc1.value, 2);
+  assert.equal(inc2.value, 5);
+
+  const del = await datastoreOp(db, 'ws_mkt', { operation: 'delete', key: 'cnt:1' }, now);
+  assert.equal(del.deleted, true);
+
+  // HTTP API CRUD
+  const putRes = await handleRequest(new Request('https://autos-mkt.cybersma.org/api/datastore/last_ticket', {
+    method: 'PUT',
+    headers: { cookie, 'content-type': 'application/json' },
+    body: JSON.stringify({ value: { code: 'TCK-9' }, ttlSeconds: 0 }),
+  }), env);
+  assert.equal(putRes.status, 200);
+
+  const listRes = await (await handleRequest(new Request('https://autos-mkt.cybersma.org/api/datastore', {
+    headers: { cookie },
+  }), env)).json();
+  assert.equal(listRes.items.length, 1);
+  assert.equal(listRes.items[0].key, 'last_ticket');
+  assert.equal(listRes.items[0].value.code, 'TCK-9');
+
+  // Snapshot includes autos_datastore
+  const snap = await exportWorkspaceSnapshot(db, 'ws_mkt');
+  assert.equal(snap.counts.autos_datastore, 1);
+
+  const delRes = await handleRequest(new Request('https://autos-mkt.cybersma.org/api/datastore/last_ticket', {
+    method: 'DELETE',
+    headers: { cookie },
+  }), env);
+  assert.equal(delRes.status, 200);
+  const listAfter = await (await handleRequest(new Request('https://autos-mkt.cybersma.org/api/datastore', {
+    headers: { cookie },
+  }), env)).json();
+  assert.equal(listAfter.items.length, 0);
+});
+
+test('Node error route (isErrorRoute), onError ignore, and MAX_NODE_EXECUTIONS cycle guard', async () => {
+  const db = createMemoryD1();
+  const env = makeEnv(db);
+  await setWorkspaceLifecycle(db, 'ws_mkt', 'resume', 'mkt');
+  const now = 1_800_000_000;
+
+  // Error route catches failed SSRF http_request and sends to fallback node
+  const errFlow = {
+    id: 'f-err',
+    name: 'Error Route Flow',
+    graph: {
+      version: 2,
+      nodes: [
+        { id: 'bad', type: 'http_request', name: 'Bad URL', config: { url: 'https://127.0.0.1/boom' } },
+        { id: 'okAfter', type: 'transform', name: 'Normal next', config: { output: { ok: true } } },
+        { id: 'errHandler', type: 'transform', name: 'Fallback lỗi', config: { output: { caught: '{{error.message}}' } } },
+      ],
+      edges: [
+        { id: 'e1', source: 'trigger', target: 'bad' },
+        { id: 'e2', source: 'bad', target: 'okAfter' },
+        { id: 'e3', source: 'bad', target: 'errHandler', isErrorRoute: true },
+      ],
+    },
+  };
+  db.__tables.get('autos_flows').push({ workspace_id: 'ws_mkt', id: 'f-err', name: 'Error Route Flow', run_count: 0 });
+  const errRes = await executeFlow(env, 'ws_mkt', errFlow, {}, { nowSec: now });
+  assert.equal(errRes.ok, true);
+  assert.equal(errRes.stepsLog.find(s => s.nodeId === 'bad').status, 'failed');
+  assert.equal(errRes.stepsLog.some(s => s.nodeId === 'okAfter'), false);
+  assert.equal(errRes.stepsLog.some(s => s.nodeId === 'errHandler'), true);
+  assert.ok(errRes.stepsLog.find(s => s.nodeId === 'errHandler').data.caught.includes('SSRF'));
+
+  // onError: 'ignore' continues to next node
+  const ignoreFlow = {
+    id: 'f-ign',
+    name: 'Ignore Flow',
+    graph: {
+      version: 2,
+      nodes: [
+        { id: 'bad', type: 'http_request', name: 'Bad URL', onError: 'ignore', config: { url: 'http://insecure.example.com' } },
+        { id: 'after', type: 'transform', name: 'Tiếp tục', config: { output: { continued: true } } },
+      ],
+      edges: [
+        { id: 'e1', source: 'trigger', target: 'bad' },
+        { id: 'e2', source: 'bad', target: 'after' },
+      ],
+    },
+  };
+  db.__tables.get('autos_flows').push({ workspace_id: 'ws_mkt', id: 'f-ign', name: 'Ignore Flow', run_count: 0 });
+  const ignRes = await executeFlow(env, 'ws_mkt', ignoreFlow, {}, { nowSec: now });
+  assert.equal(ignRes.ok, true);
+  assert.equal(ignRes.stepsLog.some(s => s.nodeId === 'after'), true);
+
+  // Cycle hits MAX_NODE_EXECUTIONS guard cleanly with failed status
+  const cycleFlow = {
+    id: 'f-cycle',
+    name: 'Cycle Flow',
+    graph: {
+      version: 2,
+      nodes: [
+        { id: 'a', type: 'transform', name: 'A', config: { output: { a: 1 } } },
+        { id: 'b', type: 'transform', name: 'B', config: { output: { b: 2 } } },
+      ],
+      edges: [
+        { id: 'e1', source: 'trigger', target: 'a' },
+        { id: 'e2', source: 'a', target: 'b' },
+        { id: 'e3', source: 'b', target: 'a' },
+      ],
+    },
+  };
+  db.__tables.get('autos_flows').push({ workspace_id: 'ws_mkt', id: 'f-cycle', name: 'Cycle Flow', run_count: 0 });
+  const cycleRes = await executeFlow(env, 'ws_mkt', cycleFlow, {}, { nowSec: now });
+  assert.equal(cycleRes.ok, false);
+  assert.equal(cycleRes.status, 'failed');
+  assert.ok(cycleRes.errorMessage.includes('200'));
 });

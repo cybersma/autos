@@ -8,6 +8,7 @@ export const PRODUCT_TABLES = [
   'autos_users',
   'autos_connections',
   'autos_flows',
+  'autos_datastore',
 ];
 
 export const DESTROY_ONLY_TABLES = [

@@ -10,7 +10,7 @@ import {
   verifyPlatformSsoToken,
 } from './auth.js';
 import { clearSessionCookie, encryptJson, randomToken, safeEqual, sha256Hex } from './crypto.js';
-import { countRunsToday, executeFlow, getLimits, isSafeExternalUrl } from './engine.js';
+import { countRunsToday, datastoreOp, executeFlow, getLimits, isSafeExternalUrl, normalizeFlowGraph } from './engine.js';
 import {
   destroyWorkspaceData,
   exportWorkspaceSnapshot,
@@ -21,7 +21,7 @@ import {
 import { AUTOS_TEMPLATES } from './templates.js';
 import { sharedAutosUsage } from './usage.js';
 
-const APP_VERSION = '0.1.0';
+const APP_VERSION = '0.2.0';
 const ALLOWED_TRIGGERS = new Set([
   'manual',
   'webhook',
@@ -87,6 +87,8 @@ function parseJsonSafe(raw, fallback) {
 }
 
 function mapFlow(row, origin = '') {
+  const rawSteps = parseJsonSafe(row.steps_json, []);
+  const graph = normalizeFlowGraph(rawSteps);
   return {
     id: row.id,
     flowCode: row.flow_code,
@@ -97,7 +99,8 @@ function mapFlow(row, origin = '') {
     triggerConfig: parseJsonSafe(row.trigger_config_json, {}),
     webhookUrl: origin ? `${origin}/wh/${encodeURIComponent(row.id)}` : `/wh/${encodeURIComponent(row.id)}`,
     hasWebhookToken: Boolean(row.webhook_token_hash),
-    steps: parseJsonSafe(row.steps_json, []),
+    graph,
+    steps: graph.nodes,
     runCount: Number(row.run_count || 0),
     lastRunAt: row.last_run_at ? Number(row.last_run_at) : null,
     lastStatus: row.last_status || null,
@@ -343,7 +346,9 @@ export async function handleRequest(request, env, ctx) {
     const name = String(body.name || '').trim().slice(0, 140);
     if (!name) return json({ error: 'Vui lòng nhập tên quy trình.' }, 400);
     const triggerType = ALLOWED_TRIGGERS.has(body.triggerType) ? body.triggerType : 'webhook';
-    const steps = Array.isArray(body.steps) ? body.steps : [];
+    const graphToSave = body.graph && typeof body.graph === 'object'
+      ? normalizeFlowGraph(body.graph)
+      : normalizeFlowGraph(body.steps || []);
     const wantEnabled = Boolean(body.enabled);
     if (wantEnabled) {
       const limits = getLimits(env);
@@ -364,7 +369,7 @@ export async function handleRequest(request, env, ctx) {
       .bind(
         auth.session.workspaceId, id, flowCode, name, String(body.description || '').trim().slice(0, 400),
         wantEnabled ? 1 : 0, triggerType, JSON.stringify(body.triggerConfig || {}), webhookHash,
-        JSON.stringify(steps), auth.session.email, nowSec, nowSec,
+        JSON.stringify(graphToSave), auth.session.email, nowSec, nowSec,
       ).run();
     const row = await env.DB.prepare('SELECT * FROM autos_flows WHERE workspace_id = ? AND id = ? LIMIT 1').bind(auth.session.workspaceId, id).first();
     trackUsage(ctx, env, auth.session.workspaceId, startMs, 2, 2);
@@ -454,7 +459,9 @@ export async function handleRequest(request, env, ctx) {
       const name = String(body.name ?? existing.name).trim().slice(0, 140);
       if (!name) return json({ error: 'Tên quy trình không được để trống.' }, 400);
       const triggerType = ALLOWED_TRIGGERS.has(body.triggerType) ? body.triggerType : existing.trigger_type;
-      const steps = Array.isArray(body.steps) ? body.steps : parseJsonSafe(existing.steps_json, []);
+      const storedToSave = body.graph && typeof body.graph === 'object'
+        ? normalizeFlowGraph(body.graph)
+        : (body.steps !== undefined ? normalizeFlowGraph(body.steps) : normalizeFlowGraph(parseJsonSafe(existing.steps_json, [])));
       await env.DB.prepare(`UPDATE autos_flows
         SET name = ?, description = ?, trigger_type = ?, trigger_config_json = ?, steps_json = ?, updated_at = ?
         WHERE workspace_id = ? AND id = ?`)
@@ -463,7 +470,7 @@ export async function handleRequest(request, env, ctx) {
           String(body.description ?? existing.description).trim().slice(0, 400),
           triggerType,
           JSON.stringify(body.triggerConfig ?? parseJsonSafe(existing.trigger_config_json, {})),
-          JSON.stringify(steps),
+          JSON.stringify(storedToSave),
           Math.floor(Date.now() / 1000),
           auth.session.workspaceId,
           id,
@@ -494,6 +501,48 @@ export async function handleRequest(request, env, ctx) {
       : await env.DB.prepare('SELECT * FROM autos_runs WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 100').bind(auth.session.workspaceId).all();
     trackUsage(ctx, env, auth.session.workspaceId, startMs, 10, 0);
     return json({ runs: (res?.results || []).map(mapRun) });
+  }
+
+  // --- Data Store (persistent key/value state per workspace) ---
+  if (path === '/api/datastore' && request.method === 'GET') {
+    const auth = await requireSession(request, env);
+    if (auth.error) return auth.error;
+    const nowSec = Math.floor(Date.now() / 1000);
+    const res = await env.DB.prepare(
+      'SELECT store_key, value_json, expires_at, updated_at FROM autos_datastore WHERE workspace_id = ? ORDER BY updated_at DESC LIMIT 200',
+    ).bind(auth.session.workspaceId).all();
+    const items = (res?.results || [])
+      .filter(r => !r.expires_at || Number(r.expires_at) > nowSec)
+      .map(r => ({
+        key: r.store_key,
+        value: parseJsonSafe(r.value_json, r.value_json),
+        expiresAt: r.expires_at ? Number(r.expires_at) : null,
+        updatedAt: Number(r.updated_at || 0),
+      }));
+    return json({ items, maxKeys: getLimits(env).maxDatastoreKeys });
+  }
+  const dsMatch = /^\/api\/datastore\/([^/]+)$/.exec(path);
+  if (dsMatch) {
+    const key = decodeURIComponent(dsMatch[1]);
+    if (request.method === 'PUT') {
+      const auth = await requireSession(request, env, { write: true });
+      if (auth.error) return auth.error;
+      const body = await readJson(request);
+      try {
+        const result = await datastoreOp(env.DB, auth.session.workspaceId, {
+          operation: 'set', key, value: body.value, ttlSeconds: body.ttlSeconds,
+        });
+        return json({ ok: true, item: result });
+      } catch (err) {
+        return json({ error: err?.message || 'Không thể lưu khóa Data Store.' }, 400);
+      }
+    }
+    if (request.method === 'DELETE') {
+      const auth = await requireSession(request, env, { write: true });
+      if (auth.error) return auth.error;
+      await datastoreOp(env.DB, auth.session.workspaceId, { operation: 'delete', key });
+      return json({ ok: true, deleted: true });
+    }
   }
 
   // --- Connections (AES-256-GCM encrypted at rest; secrets never returned to UI) ---

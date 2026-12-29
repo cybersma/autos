@@ -1,11 +1,14 @@
-// CyberSMA Autos Flow Execution Engine.
+// CyberSMA Autos Flow Execution Engine (v2 Graph + Legacy Linear compatible).
 // Free Plan safe: zero Queues/Containers/eval, strict SSRF protection, loop depth guard,
-// daily run limit, unlimited steps per flow, and automatic 7-day log retention.
-// Cleanly isolated so future Cloudflare Paid (Queues/Workflows) can wrap executeFlow without changing step handlers.
+// cycle/execution cap, daily run limit, unlimited nodes per flow, and automatic 7-day log retention.
 
 import { decryptJson } from './crypto.js';
 
 export const MAX_RECURSION_DEPTH = 2;
+export const MAX_NODE_EXECUTIONS = 200;
+export const MAX_ITERATOR_ITEMS = 50;
+export const MAX_DATASTORE_KEYS = 500;
+export const MAX_DATASTORE_VALUE_BYTES = 32 * 1024;
 export const DEFAULT_MAX_ACTIVE_FLOWS = 20;
 export const DEFAULT_MAX_RUNS_PER_DAY = 1000;
 export const DEFAULT_LOG_RETENTION_DAYS = 7;
@@ -17,6 +20,13 @@ export const ALLOWED_STEP_TYPES = new Set([
   'send_email',
   'http_request',
   'it_asset_ticket',
+  'router',
+  'iterator',
+  'aggregator',
+  'datastore',
+  'text_parser',
+  'date_time',
+  'set_variable',
 ]);
 
 export function getLimits(env = {}) {
@@ -25,7 +35,86 @@ export function getLimits(env = {}) {
     maxStepsPerFlow: 0, // 0 = không giới hạn
     maxRunsPerDay: Math.max(1, Number(env.MAX_RUNS_PER_DAY || DEFAULT_MAX_RUNS_PER_DAY)),
     logRetentionDays: Math.max(1, Number(env.LOG_RETENTION_DAYS || DEFAULT_LOG_RETENTION_DAYS)),
+    maxDatastoreKeys: MAX_DATASTORE_KEYS,
+    maxIteratorItems: MAX_ITERATOR_ITEMS,
   };
+}
+
+export function normalizeFlowGraph(rawInput) {
+  let parsed = rawInput;
+  if (typeof rawInput === 'string') {
+    try {
+      parsed = JSON.parse(rawInput || '[]');
+    } catch {
+      parsed = [];
+    }
+  }
+  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && Array.isArray(parsed.nodes)) {
+    const triggerUi = {
+      x: Number(parsed.triggerUi?.x ?? 80),
+      y: Number(parsed.triggerUi?.y ?? 200),
+    };
+    const nodes = parsed.nodes
+      .filter(n => n && typeof n === 'object' && n.id)
+      .map((n, idx) => {
+        const { id, type, name, ui, onError, config, ...rest } = n;
+        const mergedConfig = config && typeof config === 'object' ? { ...config } : { ...rest };
+        return {
+          id: String(id),
+          type: String(type || 'http_request').toLowerCase(),
+          name: String(name || `Bước ${idx + 1}`).slice(0, 120),
+          ui: { x: Number(ui?.x ?? 80 + (idx + 1) * 210), y: Number(ui?.y ?? 200) },
+          onError: ['ignore', 'resume', 'stop'].includes(onError) ? onError : 'stop',
+          config: mergedConfig,
+        };
+      });
+    const edges = (Array.isArray(parsed.edges) ? parsed.edges : [])
+      .filter(e => e && typeof e === 'object' && e.source && e.target)
+      .map((e, idx) => ({
+        id: String(e.id || `e${idx + 1}`),
+        source: String(e.source),
+        target: String(e.target),
+        label: String(e.label || '').slice(0, 80),
+        isFallback: Boolean(e.isFallback),
+        isErrorRoute: Boolean(e.isErrorRoute),
+        filter: e.filter && typeof e.filter === 'object' && e.filter.field
+          ? {
+            field: String(e.filter.field).trim(),
+            operator: String(e.filter.operator || 'equals').toLowerCase(),
+            value: e.filter.value ?? '',
+          }
+          : null,
+      }));
+    return { version: 2, triggerUi, nodes, edges };
+  }
+
+  // Legacy linear array -> convert automatically to v2 graph
+  const arr = Array.isArray(parsed) ? parsed : [];
+  const nodes = arr.map((step, idx) => {
+    const s = step && typeof step === 'object' ? step : {};
+    const { id, type, name, ui, onError, config, ...rest } = s;
+    return {
+      id: String(id || `n${idx + 1}`),
+      type: String(type || 'http_request').toLowerCase(),
+      name: String(name || `Bước ${idx + 1}`).slice(0, 120),
+      ui: { x: Number(ui?.x ?? 80 + (idx + 1) * 210), y: Number(ui?.y ?? 200) },
+      onError: ['ignore', 'resume', 'stop'].includes(onError) ? onError : 'stop',
+      config: config && typeof config === 'object' ? { ...config } : { ...rest },
+    };
+  });
+  const edges = [];
+  for (let i = 0; i < nodes.length; i += 1) {
+    edges.push({
+      id: `e${i + 1}`,
+      source: i === 0 ? 'trigger' : nodes[i - 1].id,
+      target: nodes[i].id,
+      label: '',
+      isFallback: false,
+      isErrorRoute: false,
+      filter: null,
+    });
+  }
+  return { version: 2, triggerUi: { x: 80, y: 200 }, nodes, edges };
 }
 
 export function isSafeExternalUrl(rawUrl) {
@@ -51,7 +140,6 @@ export function isSafeExternalUrl(rawUrl) {
   ) {
     return { ok: false, reason: 'Chặn kết nối tới hostname nội bộ (SSRF protection).' };
   }
-  // IPv4 checks (private, loopback, link-local, unspecified, CGNAT, multicast)
   const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
   if (ipv4) {
     const a = Number(ipv4[1]);
@@ -69,7 +157,6 @@ export function isSafeExternalUrl(rawUrl) {
       return { ok: false, reason: 'Chặn kết nối tới địa chỉ IP nội bộ/riêng tư (SSRF protection).' };
     }
   }
-  // IPv6 loopback / ULA / link-local / unspecified
   if (
     host === '::'
     || host === '::1'
@@ -114,12 +201,16 @@ export function renderTemplate(input, context) {
   return input;
 }
 
-export function evaluateFilter(step, context) {
-  const actual = getPathValue(context, step.field || '');
-  const op = String(step.operator || 'equals').toLowerCase();
-  const expectedRaw = step.value;
+export function evaluateFilter(filter, context) {
+  if (!filter || !filter.field) return true;
+  const actual = getPathValue(context, filter.field);
+  const op = String(filter.operator || 'equals').toLowerCase();
+  const expectedRaw = filter.value;
   if (op === 'exists') {
     return actual !== undefined && actual !== null && String(actual).trim() !== '';
+  }
+  if (op === 'not_exists') {
+    return actual === undefined || actual === null || String(actual).trim() === '';
   }
   if (actual === undefined || actual === null) return false;
   const actualStr = String(actual).trim().toLowerCase();
@@ -183,23 +274,162 @@ async function resolveConnectionConfig(env, workspaceId, connectionId) {
   return { id: row.id, name: row.name, kind: row.kind, config };
 }
 
-async function runSingleStep(env, workspaceId, step, context, { depth, fetchImpl }) {
-  const type = String(step?.type || '').toLowerCase();
+export async function datastoreOp(db, workspaceId, { operation, key, value, ttlSeconds, delta = 1 }, nowSec = Math.floor(Date.now() / 1000)) {
+  const op = String(operation || 'get').toLowerCase();
+  const cleanKey = String(key || '').trim().slice(0, 160);
+  if (!cleanKey) throw new Error('Thiếu khóa (key) cho Data Store.');
+
+  if (op === 'get') {
+    const row = await db.prepare(
+      'SELECT store_key, value_json, expires_at, updated_at FROM autos_datastore WHERE workspace_id = ? AND store_key = ? LIMIT 1',
+    ).bind(workspaceId, cleanKey).first();
+    if (!row) return { exists: false, key: cleanKey, value: null };
+    if (row.expires_at && Number(row.expires_at) <= nowSec) {
+      await db.prepare('DELETE FROM autos_datastore WHERE workspace_id = ? AND store_key = ?').bind(workspaceId, cleanKey).run();
+      return { exists: false, key: cleanKey, value: null, expired: true };
+    }
+    let parsed = null;
+    try { parsed = JSON.parse(row.value_json || 'null'); } catch { parsed = row.value_json; }
+    return { exists: true, key: cleanKey, value: parsed, expiresAt: row.expires_at ? Number(row.expires_at) : null };
+  }
+
+  if (op === 'delete') {
+    await db.prepare('DELETE FROM autos_datastore WHERE workspace_id = ? AND store_key = ?').bind(workspaceId, cleanKey).run();
+    return { deleted: true, key: cleanKey };
+  }
+
+  if (op === 'increment') {
+    const existing = await datastoreOp(db, workspaceId, { operation: 'get', key: cleanKey }, nowSec);
+    const nextVal = (Number(existing.value) || 0) + (Number(delta) || 1);
+    return datastoreOp(db, workspaceId, { operation: 'set', key: cleanKey, value: nextVal, ttlSeconds }, nowSec);
+  }
+
+  if (op === 'set') {
+    const serialized = JSON.stringify(value ?? null);
+    if (new TextEncoder().encode(serialized).byteLength > MAX_DATASTORE_VALUE_BYTES) {
+      throw new Error('Giá trị Data Store vượt quá giới hạn 32 KB.');
+    }
+    const existing = await db.prepare(
+      'SELECT store_key FROM autos_datastore WHERE workspace_id = ? AND store_key = ? LIMIT 1',
+    ).bind(workspaceId, cleanKey).first();
+    if (!existing) {
+      const cntRow = await db.prepare('SELECT COUNT(*) AS cnt FROM autos_datastore WHERE workspace_id = ?').bind(workspaceId).first();
+      if (Number(cntRow?.cnt || 0) >= MAX_DATASTORE_KEYS) {
+        throw new Error(`Data Store đã đạt giới hạn ${MAX_DATASTORE_KEYS} khóa / workspace.`);
+      }
+    }
+    const ttl = Number(ttlSeconds || 0);
+    const expiresAt = ttl > 0 ? nowSec + Math.floor(ttl) : null;
+    await db.prepare(`INSERT INTO autos_datastore (workspace_id, store_key, value_json, expires_at, updated_at)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(workspace_id, store_key) DO UPDATE SET
+        value_json = excluded.value_json,
+        expires_at = excluded.expires_at,
+        updated_at = excluded.updated_at`)
+      .bind(workspaceId, cleanKey, serialized, expiresAt, nowSec).run();
+    return { exists: true, key: cleanKey, value: value ?? null, expiresAt };
+  }
+
+  throw new Error(`Thao tác Data Store không hợp lệ: "${op}".`);
+}
+
+function runTextParser(cfg, context) {
+  const input = String(renderTemplate(cfg.input ?? '', context)).slice(0, 8000);
+  const op = String(cfg.operation || 'trim_lower').toLowerCase();
+  if (op === 'trim_lower') return { text: input.trim().toLowerCase() };
+  if (op === 'trim_upper') return { text: input.trim().toUpperCase() };
+  if (op === 'split') {
+    const sep = String(cfg.separator ?? ',');
+    const items = input.split(sep).map(s => s.trim()).filter(Boolean);
+    return { items, count: items.length, text: input };
+  }
+  if (op === 'replace') {
+    const search = String(cfg.pattern ?? '');
+    const rep = String(renderTemplate(cfg.replacement ?? '', context));
+    return { text: search ? input.split(search).join(rep) : input };
+  }
+  if (op === 'substring') {
+    const start = Math.max(0, Number(cfg.start || 0));
+    const end = cfg.end !== undefined && cfg.end !== '' ? Number(cfg.end) : undefined;
+    return { text: input.slice(start, end) };
+  }
+  if (op === 'regex_extract') {
+    const pattern = String(cfg.pattern || '').slice(0, 160);
+    if (!pattern) return { matched: false, value: '', groups: [] };
+    try {
+      const re = new RegExp(pattern, cfg.flags || 'i');
+      const m = re.exec(input);
+      return m
+        ? { matched: true, value: m[1] ?? m[0], fullMatch: m[0], groups: m.slice(1) }
+        : { matched: false, value: '', groups: [] };
+    } catch (err) {
+      throw new Error(`Biểu thức Regex không hợp lệ: ${err.message}`);
+    }
+  }
+  throw new Error(`Thao tác Text Parser không hợp lệ: "${op}".`);
+}
+
+function runDateTime(cfg, context, nowSec) {
+  const rawInput = cfg.input ? String(renderTemplate(cfg.input, context)).trim() : '';
+  let ms = nowSec * 1000;
+  if (rawInput) {
+    const asNum = Number(rawInput);
+    if (Number.isFinite(asNum) && asNum > 0) {
+      ms = asNum < 1e12 ? asNum * 1000 : asNum;
+    } else {
+      const parsed = Date.parse(rawInput);
+      if (!Number.isNaN(parsed)) ms = parsed;
+    }
+  }
+  const offsetDays = Number(cfg.offsetDays || 0);
+  const offsetMinutes = Number(cfg.offsetMinutes || 0);
+  ms += offsetDays * 86_400_000 + offsetMinutes * 60_000;
+  const tz = String(cfg.timezone || 'Asia/Ho_Chi_Minh');
+  const d = new Date(ms);
+  let viDate;
+  let viDateTime;
+  let dateOnly;
+  try {
+    viDate = new Intl.DateTimeFormat('vi-VN', { timeZone: tz, dateStyle: 'short' }).format(d);
+    viDateTime = new Intl.DateTimeFormat('vi-VN', { timeZone: tz, dateStyle: 'short', timeStyle: 'short' }).format(d);
+    dateOnly = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+  } catch {
+    viDate = d.toISOString().slice(0, 10);
+    viDateTime = d.toISOString();
+    dateOnly = d.toISOString().slice(0, 10);
+  }
+  return {
+    iso: d.toISOString(),
+    unix: Math.floor(ms / 1000),
+    viDate,
+    viDateTime,
+    dateOnly,
+    timezone: tz,
+  };
+}
+
+async function runSingleNode(env, workspaceId, node, context, { depth, fetchImpl, nowSec }) {
+  const type = String(node?.type || '').toLowerCase();
+  const cfg = node.config || {};
   if (!ALLOWED_STEP_TYPES.has(type)) {
-    throw new Error(`Loại bước không được hỗ trợ: "${type}".`);
+    throw new Error(`Loại node không được hỗ trợ: "${type}".`);
+  }
+
+  if (type === 'router') {
+    return { status: 'success', data: { routed: true }, message: 'Đánh giá điều kiện rẽ nhánh.' };
   }
 
   if (type === 'filter') {
-    const matched = evaluateFilter(step, context);
+    const matched = evaluateFilter(cfg, context);
     return {
       status: matched ? 'success' : 'skipped',
-      data: { matched, field: step.field || '', operator: step.operator || 'equals' },
-      message: matched ? 'Khớp điều kiện lọc.' : 'Không khớp điều kiện lọc — dừng quy trình.',
+      data: { matched, field: cfg.field || '', operator: cfg.operator || 'equals' },
+      message: matched ? 'Khớp điều kiện lọc.' : 'Không khớp điều kiện lọc — dừng nhánh.',
     };
   }
 
   if (type === 'transform') {
-    const output = renderTemplate(step.output && typeof step.output === 'object' ? step.output : {}, context);
+    const output = renderTemplate(cfg.output && typeof cfg.output === 'object' ? cfg.output : {}, context);
     return {
       status: 'success',
       data: output,
@@ -207,14 +437,75 @@ async function runSingleStep(env, workspaceId, step, context, { depth, fetchImpl
     };
   }
 
+  if (type === 'set_variable') {
+    const varsObj = cfg.vars && typeof cfg.vars === 'object'
+      ? renderTemplate(cfg.vars, context)
+      : (cfg.key ? { [String(cfg.key).trim()]: renderTemplate(cfg.value ?? '', context) } : {});
+    if (!context.vars || typeof context.vars !== 'object') context.vars = {};
+    Object.assign(context.vars, varsObj);
+    return {
+      status: 'success',
+      data: varsObj,
+      message: `Đã đặt ${Object.keys(varsObj).length} biến tạm.`,
+    };
+  }
+
+  if (type === 'text_parser') {
+    const data = runTextParser(cfg, context);
+    return { status: 'success', data, message: `Xử lý văn bản (${cfg.operation || 'trim_lower'}).` };
+  }
+
+  if (type === 'date_time') {
+    const data = runDateTime(cfg, context, nowSec);
+    return { status: 'success', data, message: `${data.viDateTime} (${data.timezone})` };
+  }
+
+  if (type === 'datastore') {
+    const op = String(cfg.operation || 'get').toLowerCase();
+    const key = renderTemplate(cfg.key || '', context);
+    const val = cfg.value !== undefined ? renderTemplate(cfg.value, context) : undefined;
+    const data = await datastoreOp(env.DB, workspaceId, {
+      operation: op,
+      key,
+      value: val,
+      ttlSeconds: cfg.ttlSeconds,
+      delta: cfg.delta,
+    }, nowSec);
+    return { status: 'success', data, message: `Data Store ${op.toUpperCase()} "${key}"${op === 'get' ? (data.exists ? ' (tìm thấy)' : ' (trống)') : ''}.` };
+  }
+
+  if (type === 'aggregator') {
+    let items = [];
+    if (Array.isArray(context._iterItems)) {
+      items = context._iterItems;
+    } else if (cfg.sourceField) {
+      const src = getPathValue(context, cfg.sourceField);
+      if (Array.isArray(src)) items = src;
+    }
+    const separator = cfg.separator !== undefined ? String(cfg.separator) : '\n';
+    const tpl = cfg.itemTemplate ? String(cfg.itemTemplate) : '';
+    const lines = items.map((item, idx) => {
+      if (tpl) {
+        return renderTemplate(tpl, { ...context, item, index: idx });
+      }
+      return typeof item === 'object' ? JSON.stringify(item) : String(item);
+    });
+    const text = lines.join(separator);
+    return {
+      status: 'success',
+      data: { count: items.length, items, text },
+      message: `Đã gom ${items.length} phần tử.`,
+    };
+  }
+
   if (type === 'send_email') {
     const token = platformToken(env);
     if (!token) throw new Error('Chưa cấu hình kết nối dịch vụ Email dùng chung (PLATFORM_SERVICE).');
-    const to = String(renderTemplate(step.to || '', context)).trim();
-    const subject = String(renderTemplate(step.subject || `[Autos] ${context.flow.name}`, context)).trim();
-    const text = String(renderTemplate(step.text || '', context));
-    const html = step.html
-      ? String(renderTemplate(step.html, context))
+    const to = String(renderTemplate(cfg.to || '', context)).trim();
+    const subject = String(renderTemplate(cfg.subject || `[Autos] ${context.flow.name}`, context)).trim();
+    const text = String(renderTemplate(cfg.text || '', context));
+    const html = cfg.html
+      ? String(renderTemplate(cfg.html, context))
       : `<div style="font-family:Inter,Arial,sans-serif;max-width:560px;padding:18px;border:1px solid #dfe5f0;border-radius:10px;color:#152238"><strong style="color:#c9620f">CyberSMA Autos</strong><h3 style="margin:8px 0">${escapeHtml(subject)}</h3><pre style="white-space:pre-wrap;font-family:inherit;font-size:14px;margin:0">${escapeHtml(text)}</pre></div>`;
     const url = env.PLATFORM_MAIL_URL || 'https://cybersma.org/api/internal/mail/send';
     const res = await platformFetcher(env, fetchImpl)(url, {
@@ -238,13 +529,13 @@ async function runSingleStep(env, workspaceId, step, context, { depth, fetchImpl
     if (!token) throw new Error('Chưa cấu hình kết nối IT Asset qua PLATFORM_SERVICE.');
     const payload = {
       workspaceId,
-      title: String(renderTemplate(step.title || `[Autos] ${context.flow.name}`, context)).trim(),
-      description: String(renderTemplate(step.description || '', context)).trim(),
-      template: String(step.template || 'STANDARD').toUpperCase(),
-      category: String(step.category || 'OTHER').toUpperCase(),
-      priority: String(step.priority || 'MEDIUM').toUpperCase(),
-      fullName: String(renderTemplate(step.fullName || '', context)).trim(),
-      email: String(renderTemplate(step.email || '', context)).trim(),
+      title: String(renderTemplate(cfg.title || `[Autos] ${context.flow.name}`, context)).trim(),
+      description: String(renderTemplate(cfg.description || '', context)).trim(),
+      template: String(cfg.template || 'STANDARD').toUpperCase(),
+      category: String(cfg.category || 'OTHER').toUpperCase(),
+      priority: String(cfg.priority || 'MEDIUM').toUpperCase(),
+      fullName: String(renderTemplate(cfg.fullName || '', context)).trim(),
+      email: String(renderTemplate(cfg.email || '', context)).trim(),
       createdBy: 'cybersma-autos',
     };
     const url = env.PLATFORM_IT_ASSET_TICKETS_URL || 'https://cybersma.org/api/internal/it-asset/tickets';
@@ -265,41 +556,39 @@ async function runSingleStep(env, workspaceId, step, context, { depth, fetchImpl
   }
 
   if (type === 'http_request') {
-    const conn = step.connectionId ? await resolveConnectionConfig(env, workspaceId, step.connectionId) : null;
-    const rawUrl = String(renderTemplate(step.url || conn?.config?.url || '', context)).trim();
+    const conn = cfg.connectionId ? await resolveConnectionConfig(env, workspaceId, cfg.connectionId) : null;
+    const rawUrl = String(renderTemplate(cfg.url || conn?.config?.url || '', context)).trim();
     const safe = isSafeExternalUrl(rawUrl);
     if (!safe.ok) throw new Error(safe.reason);
 
-    const method = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(String(step.method || 'POST').toUpperCase())
-      ? String(step.method || 'POST').toUpperCase()
+    const method = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(String(cfg.method || 'POST').toUpperCase())
+      ? String(cfg.method || 'POST').toUpperCase()
       : 'POST';
     const headers = {
-      'user-agent': 'CyberSMA-Autos/0.1',
+      'user-agent': 'CyberSMA-Autos/0.2',
       'x-cybersma-autos-depth': String(depth + 1),
     };
-    if (conn?.config?.bearerToken) {
-      headers.authorization = `Bearer ${conn.config.bearerToken}`;
-    }
+    if (conn?.config?.bearerToken) headers.authorization = `Bearer ${conn.config.bearerToken}`;
     if (conn?.config?.headers && typeof conn.config.headers === 'object') {
       for (const [k, v] of Object.entries(conn.config.headers)) {
         if (k && v !== undefined && v !== null) headers[String(k)] = String(renderTemplate(v, context));
       }
     }
-    if (step.headers && typeof step.headers === 'object') {
-      for (const [k, v] of Object.entries(step.headers)) {
+    if (cfg.headers && typeof cfg.headers === 'object') {
+      for (const [k, v] of Object.entries(cfg.headers)) {
         if (k && v !== undefined && v !== null) headers[String(k)] = String(renderTemplate(v, context));
       }
     }
 
     let bodyToSend;
     if (method !== 'GET') {
-      if (conn?.kind === 'discord' && step.body && !step.body.content && step.body.text) {
-        bodyToSend = JSON.stringify({ content: renderTemplate(step.body.text, context) });
+      if (conn?.kind === 'discord' && cfg.body && !cfg.body.content && cfg.body.text) {
+        bodyToSend = JSON.stringify({ content: renderTemplate(cfg.body.text, context) });
       } else if (conn?.kind === 'telegram' && conn?.config?.chatId) {
-        const text = renderTemplate(step.body?.text || context.trigger?.message || context.flow.name, context);
+        const text = renderTemplate(cfg.body?.text || context.trigger?.message || context.flow.name, context);
         bodyToSend = JSON.stringify({ chat_id: conn.config.chatId, text });
-      } else if (step.body !== undefined) {
-        const rendered = renderTemplate(step.body, context);
+      } else if (cfg.body !== undefined) {
+        const rendered = renderTemplate(cfg.body, context);
         bodyToSend = typeof rendered === 'string' ? rendered : JSON.stringify(rendered);
       } else {
         bodyToSend = JSON.stringify(context.trigger || {});
@@ -312,18 +601,11 @@ async function runSingleStep(env, workspaceId, step, context, { depth, fetchImpl
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), HTTP_TIMEOUT_MS);
     try {
-      const res = await fetchImpl(safe.url, {
-        method,
-        headers,
-        body: bodyToSend,
-        signal: controller.signal,
-      });
+      const res = await fetchImpl(safe.url, { method, headers, body: bodyToSend, signal: controller.signal });
       const text = await res.text().catch(() => '');
       let parsed = text.slice(0, 1000);
       try { parsed = JSON.parse(text); } catch { /* plain text response */ }
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status} từ đích ${new URL(safe.url).hostname}`);
-      }
+      if (!res.ok) throw new Error(`HTTP ${res.status} từ đích ${new URL(safe.url).hostname}`);
       return {
         status: 'success',
         data: { httpStatus: res.status, body: parsed },
@@ -334,7 +616,7 @@ async function runSingleStep(env, workspaceId, step, context, { depth, fetchImpl
     }
   }
 
-  throw new Error(`Loại bước không hợp lệ: "${type}".`);
+  throw new Error(`Loại node không hợp lệ: "${type}".`);
 }
 
 export async function executeFlow(env, workspaceId, flow, triggerPayload = {}, options = {}) {
@@ -358,56 +640,165 @@ export async function executeFlow(env, workspaceId, flow, triggerPayload = {}, o
     );
   }
 
-  let steps = [];
-  try {
-    steps = Array.isArray(flow.steps) ? flow.steps : JSON.parse(flow.steps_json || '[]');
-  } catch {
-    steps = [];
+  const rawGraph = flow.graph || flow.steps || flow.steps_json || [];
+  const graph = normalizeFlowGraph(rawGraph);
+  const nodeMap = new Map(graph.nodes.map(n => [n.id, n]));
+  const outEdges = new Map();
+  for (const edge of graph.edges) {
+    const list = outEdges.get(edge.source) || [];
+    list.push(edge);
+    outEdges.set(edge.source, list);
   }
 
   const startedAt = Date.now();
   const context = {
     flow: { id: flow.id, name: flow.name, code: flow.flow_code || '' },
     trigger: triggerPayload && typeof triggerPayload === 'object' ? triggerPayload : { value: triggerPayload },
+    vars: {},
+    nodes: {},
     steps: [],
   };
   const stepsLog = [];
-  let finalStatus = 'success';
+  let executionCount = 0;
+  let hasFatalError = false;
   let errorMessage = '';
+  let anySkipped = false;
 
-  for (let i = 0; i < steps.length; i += 1) {
-    const step = steps[i] || {};
-    const stepStart = Date.now();
-    try {
-      const outcome = await runSingleStep(env, workspaceId, step, context, { depth, fetchImpl });
-      context.steps[i] = { status: outcome.status, data: outcome.data };
-      stepsLog.push({
-        index: i,
-        name: step.name || `Bước ${i + 1}`,
-        type: step.type,
-        status: outcome.status,
-        durationMs: Math.max(0, Date.now() - stepStart),
-        message: outcome.message || '',
-        data: outcome.data,
-      });
-      if (outcome.status === 'skipped') {
-        finalStatus = 'skipped';
-        break;
+  function pushLog(node, status, durationMs, message, data) {
+    const entry = {
+      index: stepsLog.length,
+      nodeId: node.id,
+      name: node.name || node.id,
+      type: node.type,
+      status,
+      durationMs,
+      message: message || '',
+      ...(data !== undefined ? { data } : {}),
+    };
+    stepsLog.push(entry);
+    context.steps.push({ status, data });
+    context.nodes[node.id] = { status, data };
+  }
+
+  async function traverseEdges(sourceId, { stopAtAggregator = false, iterCollector = null } = {}) {
+    const edges = (outEdges.get(sourceId) || []).filter(e => !e.isErrorRoute);
+    if (!edges.length) return;
+    const sourceNode = nodeMap.get(sourceId);
+    const isRouter = sourceNode?.type === 'router';
+
+    const normalEdges = edges.filter(e => !e.isFallback);
+    const fallbackEdges = edges.filter(e => e.isFallback);
+
+    let matchedAnyNormal = false;
+    for (const edge of normalEdges) {
+      if (edge.filter && !evaluateFilter(edge.filter, context)) {
+        if (!isRouter) anySkipped = true;
+        continue;
       }
-    } catch (err) {
-      finalStatus = 'failed';
-      errorMessage = String(err?.message || 'Lỗi thực thi bước.').slice(0, 500);
-      stepsLog.push({
-        index: i,
-        name: step.name || `Bước ${i + 1}`,
-        type: step.type || 'unknown',
-        status: 'failed',
-        durationMs: Math.max(0, Date.now() - stepStart),
-        message: errorMessage,
-      });
-      break;
+      matchedAnyNormal = true;
+      await runNode(edge.target, { stopAtAggregator, iterCollector });
+    }
+    if (!matchedAnyNormal && fallbackEdges.length > 0) {
+      for (const edge of fallbackEdges) {
+        await runNode(edge.target, { stopAtAggregator, iterCollector });
+      }
     }
   }
+
+  async function runNode(nodeId, { stopAtAggregator = false, iterCollector = null } = {}) {
+    const node = nodeMap.get(nodeId);
+    if (!node) return;
+    if (stopAtAggregator && node.type === 'aggregator') {
+      if (iterCollector && !iterCollector.aggregators.includes(node.id)) {
+        iterCollector.aggregators.push(node.id);
+      }
+      return;
+    }
+
+    executionCount += 1;
+    if (executionCount > MAX_NODE_EXECUTIONS) {
+      hasFatalError = true;
+      errorMessage = `Vượt quá giới hạn ${MAX_NODE_EXECUTIONS} lượt thực thi node/lần chạy (nghi ngờ vòng lặp).`;
+      pushLog(node, 'failed', 0, errorMessage);
+      return;
+    }
+
+    const stepStart = Date.now();
+    if (node.type === 'iterator') {
+      const cfg = node.config || {};
+      let rawArr = cfg.arrayField ? getPathValue(context, cfg.arrayField) : context.trigger?.items;
+      if (typeof rawArr === 'string') {
+        rawArr = rawArr.split(cfg.separator || ',').map(s => s.trim()).filter(Boolean);
+      }
+      if (!Array.isArray(rawArr)) rawArr = rawArr !== undefined && rawArr !== null ? [rawArr] : [];
+      const items = rawArr.slice(0, MAX_ITERATOR_ITEMS);
+      const collector = { items: [], aggregators: [] };
+
+      for (let i = 0; i < items.length; i += 1) {
+        const prevItem = context.item;
+        const prevIndex = context.index;
+        context.item = items[i];
+        context.index = i;
+        const beforeLen = stepsLog.length;
+        await traverseEdges(node.id, { stopAtAggregator: true, iterCollector: collector });
+        const lastOut = stepsLog.length > beforeLen ? stepsLog[stepsLog.length - 1].data : items[i];
+        collector.items.push(lastOut !== undefined ? lastOut : items[i]);
+        context.item = prevItem;
+        context.index = prevIndex;
+        if (hasFatalError) break;
+      }
+
+      pushLog(node, 'success', Math.max(0, Date.now() - stepStart), `Đã lặp ${items.length} phần tử (tối đa ${MAX_ITERATOR_ITEMS}).`, { count: items.length, truncated: rawArr.length > MAX_ITERATOR_ITEMS });
+
+      if (!hasFatalError && collector.aggregators.length > 0) {
+        const prevAgg = context._iterItems;
+        context._iterItems = collector.items;
+        for (const aggId of collector.aggregators) {
+          await runNode(aggId);
+        }
+        context._iterItems = prevAgg;
+      }
+      return;
+    }
+
+    try {
+      const outcome = await runSingleNode(env, workspaceId, node, context, { depth, fetchImpl, nowSec });
+      pushLog(node, outcome.status, Math.max(0, Date.now() - stepStart), outcome.message, outcome.data);
+      if (outcome.status === 'skipped') {
+        anySkipped = true;
+        return;
+      }
+      await traverseEdges(node.id, { stopAtAggregator, iterCollector });
+    } catch (err) {
+      const msg = String(err?.message || 'Lỗi thực thi node.').slice(0, 500);
+      const errEdges = (outEdges.get(node.id) || []).filter(e => e.isErrorRoute);
+      pushLog(node, 'failed', Math.max(0, Date.now() - stepStart), msg, { error: msg });
+      if (errEdges.length > 0) {
+        const prevErr = context.error;
+        context.error = { message: msg, nodeId: node.id, nodeName: node.name };
+        for (const edge of errEdges) {
+          await runNode(edge.target, { stopAtAggregator, iterCollector });
+        }
+        context.error = prevErr;
+        return;
+      }
+      if (node.onError === 'ignore' || node.onError === 'resume') {
+        await traverseEdges(node.id, { stopAtAggregator, iterCollector });
+        return;
+      }
+      hasFatalError = true;
+      errorMessage = msg;
+    }
+  }
+
+  // Kick off from virtual 'trigger' node
+  await traverseEdges('trigger');
+
+  const finalStatus = hasFatalError
+    ? 'failed'
+    : (stepsLog.length === 0 || (anySkipped && stepsLog.every(s => s.status === 'skipped')))
+      ? 'skipped'
+      : 'success';
 
   const durationMs = Math.max(1, Date.now() - startedAt);
   const runId = crypto.randomUUID();
@@ -421,7 +812,7 @@ export async function executeFlow(env, workspaceId, flow, triggerPayload = {}, o
       .bind(
         workspaceId, runId, flow.id, flow.name || '', triggerSource, finalStatus, durationMs, stepsLog.length,
         JSON.stringify(context.trigger).slice(0, 8000),
-        JSON.stringify(stepsLog).slice(0, 16000),
+        JSON.stringify(stepsLog).slice(0, 24000),
         errorMessage, nowSec,
       ),
     env.DB.prepare(
