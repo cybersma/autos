@@ -3,6 +3,16 @@
 // cycle/execution cap, daily run limit, unlimited nodes per flow, and automatic 7-day log retention.
 
 import { decryptJson } from './crypto.js';
+import {
+  runAiNode,
+  runChatNotify,
+  runCryptoUtil,
+  runDataFormat,
+  runGoogleSheets,
+  runHtmlExtract,
+  runNetProbe,
+  runRssReader,
+} from './nodes-ext.js';
 
 export const MAX_RECURSION_DEPTH = 2;
 export const MAX_NODE_EXECUTIONS = 200;
@@ -27,6 +37,19 @@ export const ALLOWED_STEP_TYPES = new Set([
   'text_parser',
   'date_time',
   'set_variable',
+  // v0.3.0 CyberSMA native + Cloudflare universal nodes
+  'it_asset_lookup',
+  'desk_action',
+  'docs_search',
+  'chat_notify',
+  'webhook_response',
+  'html_extract',
+  'rss_reader',
+  'net_probe',
+  'data_format',
+  'crypto_util',
+  'google_sheets',
+  'ai_node',
 ]);
 
 export function getLimits(env = {}) {
@@ -555,6 +578,118 @@ async function runSingleNode(env, workspaceId, node, context, { depth, fetchImpl
     };
   }
 
+  if (type === 'it_asset_lookup') {
+    const token = platformToken(env);
+    if (!token) throw new Error('Chưa cấu hình kết nối IT Asset qua PLATFORM_SERVICE.');
+    const q = String(renderTemplate(cfg.query || cfg.email || '', context)).trim();
+    const base = env.PLATFORM_IT_ASSET_DIRECTORY_URL || 'https://cybersma.org/api/internal/it-asset/directory';
+    const target = new URL(base);
+    target.searchParams.set('workspaceId', workspaceId);
+    target.searchParams.set('q', q);
+    const res = await platformFetcher(env, fetchImpl)(target.toString(), {
+      method: 'GET',
+      headers: { 'x-portal-service-token': token },
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body?.message || body?.error || `Tra cứu IT Asset lỗi (HTTP ${res.status}).`);
+    const employees = Array.isArray(body?.employees) ? body.employees : [];
+    return {
+      status: 'success',
+      data: { found: employees.length > 0, count: employees.length, employee: employees[0] || null, employees },
+      message: employees.length ? `Tìm thấy ${employees.length} hồ sơ nhân viên trong IT Asset.` : `Không tìm thấy "${q}" trong IT Asset.`,
+    };
+  }
+
+  if (type === 'docs_search') {
+    const token = platformToken(env);
+    if (!token) throw new Error('Chưa cấu hình kết nối Docs qua PLATFORM_SERVICE.');
+    const q = String(renderTemplate(cfg.query || '', context)).trim();
+    const visibility = cfg.includeInternal ? 'all' : 'public';
+    const limit = Math.min(20, Math.max(1, Number(cfg.limit || 5)));
+    const base = env.PLATFORM_DOCS_SEARCH_URL || 'https://cybersma.org/api/internal/docs/search';
+    const target = new URL(base);
+    target.searchParams.set('workspaceId', workspaceId);
+    target.searchParams.set('q', q);
+    target.searchParams.set('visibility', visibility);
+    target.searchParams.set('limit', String(limit));
+    const res = await platformFetcher(env, fetchImpl)(target.toString(), {
+      method: 'GET',
+      headers: { 'x-portal-service-token': token },
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body?.message || body?.error || `Tra cứu Docs lỗi (HTTP ${res.status}).`);
+    const items = Array.isArray(body?.items) ? body.items : [];
+    return {
+      status: 'success',
+      data: { count: items.length, top: items[0] || null, items },
+      message: items.length ? `Tìm thấy ${items.length} bài viết Docs.` : `Không tìm thấy bài Docs khớp "${q}".`,
+    };
+  }
+
+  if (type === 'desk_action') {
+    const token = platformToken(env);
+    if (!token) throw new Error('Chưa cấu hình kết nối Desk qua PLATFORM_SERVICE.');
+    const action = String(cfg.action || 'create_ticket').toLowerCase();
+    const payload = {
+      workspaceId,
+      action,
+      ...(cfg.title !== undefined ? { title: String(renderTemplate(cfg.title, context)) } : {}),
+      ...(cfg.description !== undefined ? { description: String(renderTemplate(cfg.description, context)) } : {}),
+      ...(cfg.body !== undefined ? { body: String(renderTemplate(cfg.body, context)) } : {}),
+      ...(cfg.ticketId !== undefined ? { ticketId: String(renderTemplate(cfg.ticketId, context)) } : {}),
+      ...(cfg.ticketCode !== undefined ? { ticketCode: String(renderTemplate(cfg.ticketCode, context)) } : {}),
+      ...(cfg.status ? { status: cfg.status } : {}),
+      ...(cfg.priority ? { priority: cfg.priority } : {}),
+      ...(cfg.category ? { category: cfg.category } : {}),
+      ...(cfg.assigneeName !== undefined ? { assigneeName: String(renderTemplate(cfg.assigneeName, context)) } : {}),
+      ...(cfg.requesterName !== undefined ? { requesterName: String(renderTemplate(cfg.requesterName, context)) } : {}),
+      ...(cfg.requesterEmail !== undefined ? { requesterEmail: String(renderTemplate(cfg.requesterEmail, context)) } : {}),
+      ...(cfg.isInternal !== undefined ? { isInternal: Boolean(cfg.isInternal) } : {}),
+      ...(cfg.breachedOnly !== undefined ? { breachedOnly: Boolean(cfg.breachedOnly) } : {}),
+      ...(cfg.limit !== undefined ? { limit: Number(cfg.limit) } : {}),
+      authorName: String(renderTemplate(cfg.authorName || 'CyberSMA Autos', context)),
+    };
+    const url = env.PLATFORM_DESK_ACTIONS_URL || 'https://cybersma.org/api/internal/desk/actions';
+    const res = await platformFetcher(env, fetchImpl)(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-portal-service-token': token },
+      body: JSON.stringify(payload),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok || body?.ok !== true) {
+      throw new Error(body?.message || body?.error || `Desk action "${action}" thất bại (HTTP ${res.status}).`);
+    }
+    return {
+      status: 'success',
+      data: body,
+      message: action === 'list_tickets'
+        ? `Lấy ${body.count ?? 0} ticket từ Desk.`
+        : `Desk ${action} thành công${body.ticket?.ticketCode ? ` (${body.ticket.ticketCode})` : ''}.`,
+    };
+  }
+
+  if (type === 'webhook_response') {
+    const statusCode = Math.min(599, Math.max(200, Number(cfg.statusCode || 200)));
+    const contentType = String(cfg.contentType || 'application/json; charset=utf-8');
+    const rawBody = cfg.body !== undefined ? renderTemplate(cfg.body, context) : { ok: true };
+    context.webhookResponse = { statusCode, contentType, body: rawBody };
+    return {
+      status: 'success',
+      data: { statusCode, body: rawBody },
+      message: `Đặt phản hồi Webhook HTTP ${statusCode}.`,
+    };
+  }
+
+  const extDeps = { resolveConnectionConfig, datastoreOp, renderTemplate, getPathValue, isSafeExternalUrl, fetchImpl, nowSec, depth };
+  if (type === 'chat_notify') return runChatNotify(env, workspaceId, cfg, context, extDeps);
+  if (type === 'html_extract') return runHtmlExtract(cfg, context, extDeps);
+  if (type === 'rss_reader') return runRssReader(env, workspaceId, cfg, context, extDeps);
+  if (type === 'net_probe') return runNetProbe(cfg, context, extDeps);
+  if (type === 'data_format') return runDataFormat(cfg, context, extDeps);
+  if (type === 'crypto_util') return runCryptoUtil(env, workspaceId, cfg, context, extDeps);
+  if (type === 'google_sheets') return runGoogleSheets(env, workspaceId, cfg, context, extDeps);
+  if (type === 'ai_node') return runAiNode(env, workspaceId, cfg, context, extDeps);
+
   if (type === 'http_request') {
     const conn = cfg.connectionId ? await resolveConnectionConfig(env, workspaceId, cfg.connectionId) : null;
     const rawUrl = String(renderTemplate(cfg.url || conn?.config?.url || '', context)).trim();
@@ -831,5 +966,6 @@ export async function executeFlow(env, workspaceId, flow, triggerPayload = {}, o
     stepsExecuted: stepsLog.length,
     errorMessage,
     stepsLog,
+    webhookResponse: context.webhookResponse || null,
   };
 }

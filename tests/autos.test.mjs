@@ -6,6 +6,8 @@ import { buildSessionCookie, decryptJson, encryptJson, signSession } from '../sr
 import { datastoreOp, executeFlow, isSafeExternalUrl, normalizeFlowGraph, renderTemplate } from '../src/engine.js';
 import { handleRequest } from '../src/index.js';
 import { destroyWorkspaceData, exportWorkspaceSnapshot, restoreWorkspaceSnapshot, setWorkspaceLifecycle } from '../src/lifecycle.js';
+import { clearSheetsTokenCache } from '../src/nodes-ext.js';
+import { evaluateScheduleBucket } from '../src/schedule.js';
 
 function createMemoryD1() {
   const tables = new Map([
@@ -101,10 +103,21 @@ function createMemoryD1() {
         workspace_id: bindings[0], id: bindings[1], flow_code: bindings[2], name: bindings[3],
         description: bindings[4], enabled: bindings[5], trigger_type: bindings[6],
         trigger_config_json: bindings[7], webhook_token_hash: bindings[8], steps_json: bindings[9],
-        run_count: 0, last_run_at: null, last_status: null, created_by: bindings[10],
+        run_count: 0, last_run_at: null, last_status: null, last_scheduled_bucket: '', created_by: bindings[10],
         created_at: bindings[11], updated_at: bindings[12],
       });
       return { results: [], meta: { changes: 1 } };
+    }
+    if (q.startsWith("SELECT * FROM autos_flows WHERE trigger_type = 'schedule' AND enabled = 1")) {
+      return {
+        results: tables.get('autos_flows').filter(r => r.trigger_type === 'schedule' && Number(r.enabled) === 1).map(r => ({ ...r })),
+        meta: { changes: 0 },
+      };
+    }
+    if (q.startsWith('UPDATE autos_flows SET last_scheduled_bucket = ?')) {
+      const row = tables.get('autos_flows').find(r => r.workspace_id === bindings[1] && r.id === bindings[2]);
+      if (row) row.last_scheduled_bucket = bindings[0];
+      return { results: [], meta: { changes: row ? 1 : 0 } };
     }
     if (q.startsWith('SELECT * FROM autos_flows WHERE workspace_id = ? AND id = ?')) {
       const row = tables.get('autos_flows').find(r => r.workspace_id === bindings[0] && r.id === bindings[1]);
@@ -613,4 +626,293 @@ test('Node error route (isErrorRoute), onError ignore, and MAX_NODE_EXECUTIONS c
   assert.equal(cycleRes.ok, false);
   assert.equal(cycleRes.status, 'failed');
   assert.ok(cycleRes.errorMessage.includes('200'));
+});
+
+test('Schedule evaluator + POST /api/integrations/schedule/tick runs once per bucket', async () => {
+  // 2026-12-29 01:05:00 UTC === 2026-12-29 08:05:00 Asia/Ho_Chi_Minh (Tuesday = 2)
+  const ts = Math.floor(Date.parse('2026-12-29T01:05:00Z') / 1000);
+  const dailyDue = evaluateScheduleBucket({ mode: 'daily_at', time: '08:00', timezone: 'Asia/Ho_Chi_Minh' }, ts);
+  assert.equal(dailyDue.due, true);
+  assert.match(dailyDue.bucket, /^daily:2026-12-29:/);
+
+  const dailyMiss = evaluateScheduleBucket({ mode: 'daily_at', time: '09:00', timezone: 'Asia/Ho_Chi_Minh' }, ts);
+  assert.equal(dailyMiss.due, false);
+
+  const weeklyDue = evaluateScheduleBucket({ mode: 'weekly_at', dayOfWeek: 2, time: '08:00', timezone: 'Asia/Ho_Chi_Minh' }, ts);
+  assert.equal(weeklyDue.due, true);
+
+  const every15 = evaluateScheduleBucket({ mode: 'every_15m', timezone: 'Asia/Ho_Chi_Minh' }, ts);
+  assert.equal(every15.due, true);
+  assert.equal(every15.bucket, '15m:2026-12-29:08:00');
+
+  const db = createMemoryD1();
+  const env = makeEnv(db);
+  await setWorkspaceLifecycle(db, 'ws_mkt', 'resume', 'mkt');
+  db.__tables.get('autos_flows').push({
+    workspace_id: 'ws_mkt', id: 'f-sched', flow_code: 'AUT-0099', name: 'Morning Digest',
+    enabled: 1, trigger_type: 'schedule',
+    trigger_config_json: JSON.stringify({ mode: 'daily_at', time: '08:00', timezone: 'Asia/Ho_Chi_Minh' }),
+    steps_json: JSON.stringify([{ type: 'transform', name: 'Ping', output: { ok: true } }]),
+    run_count: 0, last_scheduled_bucket: '',
+  });
+
+  const unauth = await handleRequest(new Request('https://cybersma-autos.internal/api/integrations/schedule/tick', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ nowSec: ts }),
+  }), env);
+  assert.equal(unauth.status, 401);
+
+  const firstTick = await (await handleRequest(new Request('https://cybersma-autos.internal/api/integrations/schedule/tick', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-portal-service-token': 'autos-service-token' },
+    body: JSON.stringify({ nowSec: ts }),
+  }), env)).json();
+  assert.equal(firstTick.triggered, 1);
+
+  const secondTick = await (await handleRequest(new Request('https://cybersma-autos.internal/api/integrations/schedule/tick', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-portal-service-token': 'autos-service-token' },
+    body: JSON.stringify({ nowSec: ts + 300 }),
+  }), env)).json();
+  assert.equal(secondTick.triggered, 0);
+  assert.equal(secondTick.skipped, 1);
+});
+
+test('CyberSMA native nodes (it_asset_lookup, docs_search, desk_action) and webhook_response over /wh/:id', async () => {
+  const db = createMemoryD1();
+  const seen = [];
+  const env = makeEnv(db, {
+    PLATFORM_SERVICE: {
+      async fetch(req) {
+        const u = new URL(req.url);
+        seen.push(u.pathname);
+        if (u.pathname === '/api/internal/it-asset/directory') {
+          return new Response(JSON.stringify({ ok: true, employees: [{ fullName: 'Nguyễn A', department: 'IT', status: 'ACTIVE' }] }), { status: 200 });
+        }
+        if (u.pathname === '/api/internal/docs/search') {
+          return new Response(JSON.stringify({ ok: true, items: [{ title: 'VPN guide', url: 'https://docs-mkt.cybersma.org/#vpn' }] }), { status: 200 });
+        }
+        if (u.pathname === '/api/internal/desk/actions') {
+          const b = JSON.parse(await req.text());
+          return new Response(JSON.stringify({ ok: true, ticket: { id: 'dk-1', ticketCode: 'DSK-2026-0001' }, action: b.action }), { status: 201 });
+        }
+        return new Response('ok', { status: 200 });
+      },
+    },
+  });
+  await setWorkspaceLifecycle(db, 'ws_mkt', 'resume', 'mkt');
+  const cookie = await adminCookie(env);
+
+  const created = await (await handleRequest(new Request('https://autos-mkt.cybersma.org/api/flows', {
+    method: 'POST',
+    headers: { cookie, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      name: 'CyberSMA Mini API',
+      enabled: true,
+      triggerType: 'webhook',
+      graph: {
+        version: 2,
+        nodes: [
+          { id: 'ia', type: 'it_asset_lookup', name: 'Lookup', config: { query: '{{trigger.email}}' } },
+          { id: 'dc', type: 'docs_search', name: 'Docs', config: { query: 'vpn' } },
+          { id: 'dk', type: 'desk_action', name: 'Desk', config: { action: 'add_comment', ticketCode: 'DSK-1', body: 'hi' } },
+          { id: 'wr', type: 'webhook_response', name: 'Reply', config: { statusCode: 202, body: { ok: true, emp: '{{nodes.ia.data.employee.department}}', doc: '{{nodes.dc.data.top.title}}' } } },
+        ],
+        edges: [
+          { id: 'e1', source: 'trigger', target: 'ia' },
+          { id: 'e2', source: 'ia', target: 'dc' },
+          { id: 'e3', source: 'dc', target: 'dk' },
+          { id: 'e4', source: 'dk', target: 'wr' },
+        ],
+      },
+    }),
+  }), env)).json();
+
+  const whRes = await handleRequest(new Request(`https://autos-mkt.cybersma.org/wh/${created.flow.id}`, {
+    method: 'POST',
+    headers: { 'x-autos-token': created.webhookToken, 'content-type': 'application/json' },
+    body: JSON.stringify({ email: 'a@company.com' }),
+  }), env);
+  assert.equal(whRes.status, 202);
+  const whBody = await whRes.json();
+  assert.equal(whBody.emp, 'IT');
+  assert.equal(whBody.doc, 'VPN guide');
+  assert.deepEqual(seen, ['/api/internal/it-asset/directory', '/api/internal/docs/search', '/api/internal/desk/actions']);
+});
+
+test('v0.3.0 universal nodes: chat_notify, html_extract, rss_reader dedup, net_probe, data_format, crypto_util', async () => {
+  const db = createMemoryD1();
+  const env = makeEnv(db);
+  await setWorkspaceLifecycle(db, 'ws_mkt', 'resume', 'mkt');
+  const now = 1_800_000_000;
+  const chatPayloads = [];
+
+  const mockFetch = async (url, init) => {
+    const u = String(url);
+    if (u.includes('hooks.teams.example')) { chatPayloads.push({ ch: 'teams', body: JSON.parse(init.body) }); return new Response('1', { status: 200 }); }
+    if (u.includes('hooks.slack.com')) { chatPayloads.push({ ch: 'slack', body: JSON.parse(init.body) }); return new Response('ok', { status: 200 }); }
+    if (u.includes('api.telegram.org')) { chatPayloads.push({ ch: 'telegram', body: JSON.parse(init.body) }); return new Response('{}', { status: 200 }); }
+    if (u.includes('example.org/page')) {
+      return new Response('<html><head><title>Status Page</title><meta name="description" content="Edge status"></head><body><h1>All Good</h1><span class="price">100k</span></body></html>', { status: 200 });
+    }
+    if (u.includes('example.org/feed.rss')) {
+      return new Response('<rss><channel><item><guid>g1</guid><title>CVE-2026-0001</title><link>https://example.org/1</link><description>Test advisory</description></item></channel></rss>', { status: 200 });
+    }
+    if (u.includes('cloudflare-dns.com/dns-query')) {
+      return new Response(JSON.stringify({ Status: 0, Answer: [{ name: 'cybersma.org', type: 1, TTL: 300, data: '1.2.3.4' }] }), { status: 200 });
+    }
+    if (u.includes('example.org/health')) {
+      return new Response('service ok', { status: 200 });
+    }
+    return new Response('not found', { status: 404 });
+  };
+
+  // Compute real HMAC for verify test
+  const enc = new TextEncoder();
+  const hKey = await crypto.subtle.importKey('raw', enc.encode('my-secret'), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const sigHex = Array.from(new Uint8Array(await crypto.subtle.sign('HMAC', hKey, enc.encode('payload-1'))), b => b.toString(16).padStart(2, '0')).join('');
+
+  const flow = {
+    id: 'f-univ', name: 'Universal Flow',
+    steps: [
+      { type: 'chat_notify', name: 'Teams', channel: 'teams', url: 'https://hooks.teams.example/hook', severity: 'critical', title: 'Alert', message: 'Down!' },
+      { type: 'chat_notify', name: 'Slack', channel: 'slack', url: 'https://hooks.slack.com/services/T/B/X', severity: 'warn', title: 'Warn', message: 'Slow' },
+      { type: 'chat_notify', name: 'TG', channel: 'telegram', url: 'https://api.telegram.org/botX/sendMessage', chatId: '12345', severity: 'info', title: '<b>Safe</b>', message: 'Hi' },
+      { type: 'html_extract', name: 'HTML', url: 'https://example.org/page', selectors: { h1: 'h1', price: '.price' } },
+      { type: 'rss_reader', name: 'RSS', url: 'https://example.org/feed.rss', dedup: true, storePrefix: 'cve' },
+      { type: 'net_probe', name: 'HTTP Probe', mode: 'http', url: 'https://example.org/health', expectedStatus: 200, containsText: 'service ok' },
+      { type: 'net_probe', name: 'DNS Probe', mode: 'dns', domain: 'cybersma.org', recordType: 'A' },
+      { type: 'data_format', name: 'Parse JSON', operation: 'json_parse', input: '{"a":1}' },
+      { type: 'data_format', name: 'HTML Table', operation: 'html_table', sourceField: 'trigger.rows', columns: 'name,note' },
+      { type: 'data_format', name: 'CSV', operation: 'csv_build', sourceField: 'trigger.rows', columns: 'name,note' },
+      { type: 'data_format', name: 'MD', operation: 'markdown_html', input: '# Tiêu đề\n- **Đậm** <script>alert(1)</script>' },
+      { type: 'crypto_util', name: 'SHA', operation: 'sha256', input: 'abc' },
+      { type: 'crypto_util', name: 'HMAC Sign', operation: 'hmac_sha256', input: 'payload-1', secret: 'my-secret' },
+      { type: 'crypto_util', name: 'HMAC Verify', operation: 'hmac_verify', input: 'payload-1', secret: 'my-secret', signature: `sha256=${sigHex}` },
+    ],
+  };
+  db.__tables.get('autos_flows').push({ workspace_id: 'ws_mkt', id: 'f-univ', name: 'Universal Flow', run_count: 0 });
+  const r1 = await executeFlow(env, 'ws_mkt', flow, {
+    rows: [{ name: '<img src=x>', note: 'a, "b"' }],
+  }, { fetchImpl: mockFetch, nowSec: now });
+  assert.equal(r1.ok, true);
+  assert.equal(chatPayloads[0].body.attachments[0].content.type, 'AdaptiveCard');
+  assert.equal(chatPayloads[1].body.blocks[0].type, 'header');
+  assert.ok(chatPayloads[2].body.text.includes('&lt;b&gt;Safe&lt;/b&gt;'));
+  assert.equal(r1.stepsLog[3].data.title, 'Status Page');
+  assert.deepEqual(r1.stepsLog[3].data.extracted.price, ['100k']);
+  assert.equal(r1.stepsLog[4].data.newCount, 1);
+  assert.equal(r1.stepsLog[5].data.ok, true);
+  assert.deepEqual(r1.stepsLog[6].data.values, ['1.2.3.4']);
+  assert.equal(r1.stepsLog[7].data.parsed.a, 1);
+  assert.ok(r1.stepsLog[8].data.html.includes('&lt;img src=x&gt;'));
+  assert.ok(r1.stepsLog[9].data.csv.includes('"a, ""b"""'));
+  assert.ok(r1.stepsLog[10].data.html.includes('&lt;script&gt;'));
+  assert.equal(r1.stepsLog[12].data.value, sigHex);
+  assert.equal(r1.stepsLog[13].data.valid, true);
+
+  // Second run: RSS dedup sees 0 new items!
+  const r2 = await executeFlow(env, 'ws_mkt', { id: 'f-univ', name: 'RSS2', steps: [flow.steps[4]] }, {}, { fetchImpl: mockFetch, nowSec: now + 60 });
+  assert.equal(r2.stepsLog[0].data.count, 1);
+  assert.equal(r2.stepsLog[0].data.newCount, 0);
+
+  // Bad HMAC fails cleanly
+  const badHmac = await executeFlow(env, 'ws_mkt', {
+    id: 'f-univ', name: 'Bad HMAC', steps: [{ type: 'crypto_util', operation: 'hmac_verify', input: 'x', secret: 's', signature: 'deadbeef' }],
+  }, {}, { nowSec: now });
+  assert.equal(badHmac.ok, false);
+});
+
+test('Google Sheets WebCrypto RS256 JWT + AI Node (Workers AI quota + BYOK Gemini/OpenAI)', async () => {
+  clearSheetsTokenCache();
+  const db = createMemoryD1();
+  let aiCalls = 0;
+  const env = makeEnv(db, {
+    MAX_AI_CALLS_PER_DAY: '1',
+    AI: {
+      async run(model, opts) {
+        aiCalls += 1;
+        assert.ok(opts.messages.length >= 2);
+        return { response: '```json\n{"category":"network","priority":"high","reason":"Mất VPN"}\n```' };
+      },
+    },
+  });
+  await setWorkspaceLifecycle(db, 'ws_mkt', 'resume', 'mkt');
+  const cookie = await adminCookie(env);
+  const now = 1_800_000_000;
+
+  // Generate a real RSA keypair in WebCrypto for Google Sheets JWT signing
+  const kp = await crypto.subtle.generateKey(
+    { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },
+    true,
+    ['sign', 'verify'],
+  );
+  const pkcs8 = new Uint8Array(await crypto.subtle.exportKey('pkcs8', kp.privateKey));
+  const pemBody = btoa(String.fromCharCode(...pkcs8)).match(/.{1,64}/g).join('\n');
+  const privateKeyPem = `-----BEGIN PRIVATE KEY-----\n${pemBody}\n-----END PRIVATE KEY-----`;
+
+  const gsConn = await (await handleRequest(new Request('https://autos-mkt.cybersma.org/api/connections', {
+    method: 'POST', headers: { cookie, 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'Sheets IT', kind: 'google_sheets', clientEmail: 'bot@proj.iam.gserviceaccount.com', privateKeyPem, spreadsheetId: 'sheet-123' }),
+  }), env)).json();
+  const gemConn = await (await handleRequest(new Request('https://autos-mkt.cybersma.org/api/connections', {
+    method: 'POST', headers: { cookie, 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'Gemini', kind: 'ai_gemini', apiKey: 'gem-secret', model: 'gemini-2.0-flash' }),
+  }), env)).json();
+  const oaiConn = await (await handleRequest(new Request('https://autos-mkt.cybersma.org/api/connections', {
+    method: 'POST', headers: { cookie, 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'OpenAI', kind: 'ai_openai', apiKey: 'sk-secret', model: 'gpt-4o-mini' }),
+  }), env)).json();
+  assert.equal(gsConn.ok, true);
+  assert.equal(gemConn.ok, true);
+  assert.equal(oaiConn.ok, true);
+
+  const mockExt = async (url, init) => {
+    const u = String(url);
+    if (u === 'https://oauth2.googleapis.com/token') {
+      assert.ok(String(init.body).includes('assertion='));
+      return new Response(JSON.stringify({ access_token: 'gs-tok', expires_in: 3600 }), { status: 200 });
+    }
+    if (u.includes('sheets.googleapis.com') && u.includes(':append')) {
+      return new Response(JSON.stringify({ updates: { updatedRange: 'Sheet1!A2:B2', updatedRows: 1 } }), { status: 200 });
+    }
+    if (u.includes('sheets.googleapis.com')) {
+      return new Response(JSON.stringify({ values: [['Email', 'Dept'], ['a@company.com', 'MKT']] }), { status: 200 });
+    }
+    if (u.includes('generativelanguage.googleapis.com')) {
+      return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Tóm tắt Gemini' }] } }] }), { status: 200 });
+    }
+    if (u.includes('api.openai.com')) {
+      return new Response(JSON.stringify({ choices: [{ message: { content: 'Xin chào từ OpenAI' } }] }), { status: 200 });
+    }
+    return new Response('unexpected', { status: 500 });
+  };
+
+  db.__tables.get('autos_flows').push({ workspace_id: 'ws_mkt', id: 'f-ai', name: 'Sheets & AI', run_count: 0 });
+  const res = await executeFlow(env, 'ws_mkt', {
+    id: 'f-ai', name: 'Sheets & AI',
+    steps: [
+      { type: 'google_sheets', operation: 'append_row', connectionId: gsConn.connection.id, range: 'Sheet1!A:B', values: ['a@company.com', 'MKT'] },
+      { type: 'google_sheets', operation: 'read_rows', connectionId: gsConn.connection.id, range: 'Sheet1!A:B' },
+      { type: 'google_sheets', operation: 'lookup_row', connectionId: gsConn.connection.id, range: 'Sheet1!A:B', matchColumn: 'Email', matchValue: 'a@company.com' },
+      { type: 'ai_node', provider: 'workers_ai', task: 'classify', input: 'VPN lỗi' },
+      { type: 'ai_node', provider: 'gemini', connectionId: gemConn.connection.id, task: 'summarize', input: 'Long text' },
+      { type: 'ai_node', provider: 'openai', connectionId: oaiConn.connection.id, task: 'translate_vi', input: 'Hello world' },
+    ],
+  }, {}, { fetchImpl: mockExt, nowSec: now });
+
+  assert.equal(res.ok, true);
+  assert.equal(res.stepsLog[0].data.updatedRange, 'Sheet1!A2:B2');
+  assert.equal(res.stepsLog[1].data.rowCount, 1);
+  assert.equal(res.stepsLog[2].data.row.Dept, 'MKT');
+  assert.equal(res.stepsLog[3].data.json.category, 'network');
+  assert.equal(res.stepsLog[4].data.text, 'Tóm tắt Gemini');
+  assert.equal(res.stepsLog[5].data.text, 'Xin chào từ OpenAI');
+  assert.equal(aiCalls, 1);
+
+  // Workers AI daily quota (1/day) blocks 2nd call
+  const quotaHit = await executeFlow(env, 'ws_mkt', {
+    id: 'f-ai', name: 'Quota', steps: [{ type: 'ai_node', provider: 'workers_ai', task: 'summarize', input: 'Again' }],
+  }, {}, { fetchImpl: mockExt, nowSec: now });
+  assert.equal(quotaHit.ok, false);
+  assert.ok(quotaHit.errorMessage.includes('giới hạn'));
 });

@@ -30,28 +30,46 @@ const state = {
 };
 
 const NODE_META = {
+  // CyberSMA ecosystem
+  it_asset_lookup: { short: 'LOOK', label: 'IT Asset · Tra cứu nhân viên', cat: 'cyber' },
+  it_asset_ticket: { short: 'TCK', label: 'IT Asset · Tạo Ticket', cat: 'cyber' },
+  desk_action: { short: 'DESK', label: 'Desk · Ticket / Ghi chú', cat: 'cyber' },
+  docs_search: { short: 'DOCS', label: 'Docs · Tìm hướng dẫn', cat: 'cyber' },
+  send_email: { short: 'MAIL', label: 'Email M365 dùng chung', cat: 'cyber' },
+  // Flow control
   router: { short: 'RTR', label: 'Router (Rẽ nhánh)', cat: 'flow' },
   iterator: { short: 'ITR', label: 'Iterator (Tách mảng)', cat: 'flow' },
   aggregator: { short: 'AGG', label: 'Aggregator (Gom)', cat: 'flow' },
   filter: { short: 'FLT', label: 'Điều kiện lọc', cat: 'flow' },
+  webhook_response: { short: 'RESP', label: 'Webhook Response JSON', cat: 'flow' },
+  // Data / Cloudflare native / Security
   datastore: { short: 'KV', label: 'Data Store (Bộ nhớ)', cat: 'data' },
   text_parser: { short: 'TXT', label: 'Text Parser', cat: 'data' },
   date_time: { short: 'TIME', label: 'Ngày / Giờ VN', cat: 'data' },
   set_variable: { short: 'VAR', label: 'Đặt biến tạm', cat: 'data' },
   transform: { short: 'JSON', label: 'Biến đổi JSON', cat: 'data' },
-  send_email: { short: 'MAIL', label: 'Gửi Email M365', cat: 'ext' },
-  http_request: { short: 'HTTP', label: 'Webhook / API', cat: 'ext' },
-  it_asset_ticket: { short: 'TCK', label: 'Ticket IT Asset', cat: 'ext' },
+  data_format: { short: 'FMT', label: 'Format (Bảng HTML / CSV / MD)', cat: 'data' },
+  html_extract: { short: 'HTML', label: 'HTML Extractor (HTMLRewriter)', cat: 'data' },
+  rss_reader: { short: 'RSS', label: 'RSS / Feed Watcher', cat: 'data' },
+  net_probe: { short: 'DNS', label: 'Net / DNS / HTTP Probe', cat: 'data' },
+  crypto_util: { short: 'HMAC', label: 'Crypto & Verify Chữ ký', cat: 'data' },
+  // AI
+  ai_node: { short: 'AI', label: 'AI (Workers AI / Gemini / OpenAI)', cat: 'ai' },
+  // External connectors
+  chat_notify: { short: 'CHAT', label: 'Chat Notify (Teams/Slack/TG)', cat: 'ext' },
+  google_sheets: { short: 'XLS', label: 'Google Sheets (Read/Append)', cat: 'ext' },
+  http_request: { short: 'HTTP', label: 'HTTP / REST API', cat: 'ext' },
 };
 
 const TRIGGER_LABELS = {
   webhook: 'Incoming Webhook',
+  schedule: 'Chạy theo lịch (Cron)',
   manual: 'Chạy thủ công',
-  'desk.ticket.created': 'Desk · Ticket mới (Pha 2)',
-  'desk.sla.breached': 'Desk · Quá hạn SLA (Pha 2)',
-  'pulse.monitor.down': 'Pulse · Website down (Pha 2)',
-  'pulse.monitor.recovered': 'Pulse · Website hồi phục (Pha 2)',
-  'it_asset.ticket.created': 'IT Asset · Ticket mới (Pha 2)',
+  'desk.ticket.created': 'Desk · Ticket mới',
+  'desk.sla.breached': 'Desk · Quá hạn SLA',
+  'pulse.monitor.down': 'Pulse · Website down',
+  'pulse.monitor.recovered': 'Pulse · Website hồi phục',
+  'it_asset.ticket.created': 'IT Asset · Ticket mới',
 };
 
 function el(tag, className, text) {
@@ -129,8 +147,20 @@ function defaultNodeConfig(type) {
   if (type === 'date_time') return { input: '', timezone: 'Asia/Ho_Chi_Minh', offsetDays: 0, offsetMinutes: 0 };
   if (type === 'set_variable') return { vars: { summary: '{{trigger.title}}' } };
   if (type === 'transform') return { output: { text: '{{trigger.title}} — {{trigger.message}}' } };
-  if (type === 'send_email') return { to: 'admin@company.com', subject: '[Autos] {{trigger.title}}', text: '{{trigger.message}}' };
+  if (type === 'send_email') return { to: 'admin@company.com', subject: '[Autos] {{trigger.title}}', text: '{{trigger.message}}', html: '' };
   if (type === 'it_asset_ticket') return { title: '[Autos] {{trigger.title}}', description: '{{trigger.message}}', template: 'STANDARD', category: 'OTHER', priority: 'MEDIUM', fullName: '{{trigger.fullName}}', email: '{{trigger.email}}' };
+  if (type === 'it_asset_lookup') return { query: '{{trigger.email}}' };
+  if (type === 'docs_search') return { query: '{{trigger.title}}', includeInternal: true, limit: 5 };
+  if (type === 'desk_action') return { action: 'add_comment', ticketCode: '{{trigger.ticketCode}}', title: '[Autos] {{trigger.title}}', description: '{{trigger.message}}', body: '{{trigger.message}}', priority: 'medium', category: 'support', status: 'open', isInternal: true };
+  if (type === 'chat_notify') return { channel: 'teams', connectionId: '', url: '', severity: 'info', title: '{{trigger.title}}', message: '{{trigger.message}}', linkUrl: '', linkLabel: 'Xem chi tiết', chatId: '' };
+  if (type === 'webhook_response') return { statusCode: 200, contentType: 'application/json; charset=utf-8', body: { ok: true, message: 'Đã xử lý' } };
+  if (type === 'html_extract') return { url: 'https://example.com', selectors: { heading: 'h1' } };
+  if (type === 'rss_reader') return { url: 'https://www.cloudflarestatus.com/history.rss', limit: 5, dedup: true, storePrefix: '' };
+  if (type === 'net_probe') return { mode: 'http', url: 'https://cybersma.org/api/health', expectedStatus: 200, containsText: '', domain: 'cybersma.org', recordType: 'A' };
+  if (type === 'data_format') return { operation: 'html_table', sourceField: 'trigger.items', columns: '', input: '' };
+  if (type === 'crypto_util') return { operation: 'sha256', input: '{{trigger.message}}', secret: '', signature: '', connectionId: '', failOnMismatch: true };
+  if (type === 'google_sheets') return { operation: 'append_row', connectionId: '', spreadsheetId: '', range: 'Sheet1!A:D', values: ['{{trigger.title}}', '{{trigger.message}}'], matchColumn: '', matchValue: '' };
+  if (type === 'ai_node') return { provider: 'workers_ai', connectionId: '', task: 'summarize', model: '', input: '{{trigger.message}}', schemaHint: '' };
   return { method: 'POST', url: '', connectionId: '', body: { text: '{{trigger.message}}' } };
 }
 
@@ -577,9 +607,28 @@ function renderInspector() {
     }));
     const trigSel = el('select'); trigSel.disabled = !canEdit;
     Object.entries(TRIGGER_LABELS).forEach(([k, v]) => trigSel.append(new Option(v, k, false, k === state.draftFlow.triggerType)));
-    trigSel.addEventListener('change', () => { state.draftFlow.triggerType = trigSel.value; renderCanvas(); });
+    trigSel.addEventListener('change', () => { state.draftFlow.triggerType = trigSel.value; renderCanvas(); renderInspector(); });
     const tl = el('label', '', 'Loại Trigger'); tl.append(trigSel);
     stack.append(tl);
+    if (state.draftFlow.triggerType === 'schedule') {
+      const tcfg = state.draftFlow.triggerConfig || (state.draftFlow.triggerConfig = { mode: 'daily_at', time: '08:00', timezone: 'Asia/Ho_Chi_Minh', dayOfWeek: 1 });
+      const modeSel = el('select'); modeSel.disabled = !canEdit;
+      [['every_15m', 'Mỗi 15 phút'], ['every_30m', 'Mỗi 30 phút'], ['hourly', 'Mỗi giờ'], ['daily_at', 'Hằng ngày lúc HH:MM'], ['weekly_at', 'Hằng tuần theo thứ']].forEach(([v, l]) => modeSel.append(new Option(l, v, false, v === (tcfg.mode || 'daily_at'))));
+      modeSel.addEventListener('change', () => { tcfg.mode = modeSel.value; renderInspector(); });
+      const ml = el('label', '', 'Tần suất lịch'); ml.append(modeSel);
+      stack.append(ml);
+      if (tcfg.mode === 'daily_at' || tcfg.mode === 'weekly_at' || !tcfg.mode) {
+        stack.append(mkField('Giờ chạy (HH:MM)', tcfg.time || '08:00', v => { tcfg.time = v; }, { placeholder: '08:00' }));
+      }
+      if (tcfg.mode === 'weekly_at') {
+        const daySel = el('select'); daySel.disabled = !canEdit;
+        [['1', 'Thứ 2'], ['2', 'Thứ 3'], ['3', 'Thứ 4'], ['4', 'Thứ 5'], ['5', 'Thứ 6'], ['6', 'Thứ 7'], ['0', 'Chủ nhật']].forEach(([v, l]) => daySel.append(new Option(l, v, false, Number(v) === Number(tcfg.dayOfWeek ?? 1))));
+        daySel.addEventListener('change', () => { tcfg.dayOfWeek = Number(daySel.value); });
+        const dl = el('label', '', 'Ngày trong tuần'); dl.append(daySel);
+        stack.append(dl);
+      }
+      stack.append(mkField('Múi giờ', tcfg.timezone || 'Asia/Ho_Chi_Minh', v => { tcfg.timezone = v; }));
+    }
     stack.append(mkField('Mô tả', state.draftFlow.description, v => { state.draftFlow.description = v; }));
 
     if (state.draftFlow.id && state.draftFlow.triggerType === 'webhook') {
@@ -717,7 +766,8 @@ function renderInspector() {
     stack.append(
       mkField('Người nhận (Email)', cfg.to, v => { cfg.to = v; }),
       mkField('Tiêu đề', cfg.subject, v => { cfg.subject = v; }),
-      mkField('Nội dung', cfg.text, v => { cfg.text = v; }, { textarea: true }),
+      mkField('Nội dung (Plain text)', cfg.text, v => { cfg.text = v; }, { textarea: true }),
+      mkField('HTML tùy chỉnh (vd: {{nodes.fm1.data.html}})', cfg.html, v => { cfg.html = v; }, { textarea: true, mono: true }),
     );
   } else if (node.type === 'it_asset_ticket') {
     stack.append(
@@ -725,6 +775,191 @@ function renderInspector() {
       mkField('Mô tả', cfg.description, v => { cfg.description = v; }, { textarea: true }),
       mkField('Email nhân viên', cfg.email, v => { cfg.email = v; }),
     );
+  } else if (node.type === 'it_asset_lookup') {
+    stack.append(mkField('Email / Tên / Mã NV cần tra', cfg.query || cfg.email, v => { cfg.query = v; }, { placeholder: '{{trigger.requesterEmail}}' }));
+  } else if (node.type === 'docs_search') {
+    stack.append(
+      mkField('Từ khóa tìm trong Docs', cfg.query, v => { cfg.query = v; }, { placeholder: '{{trigger.title}}' }),
+      mkField('Số kết quả tối đa', cfg.limit ?? 5, v => { cfg.limit = Number(v || 5); }, { type: 'number' }),
+    );
+    const incChk = el('input'); incChk.type = 'checkbox'; incChk.checked = Boolean(cfg.includeInternal); incChk.disabled = !canEdit;
+    incChk.addEventListener('change', () => { cfg.includeInternal = incChk.checked; });
+    const incLbl = el('label'); incLbl.style.flexDirection = 'row'; incLbl.style.alignItems = 'center'; incLbl.style.gap = '6px';
+    incLbl.append(incChk, el('span', '', 'Bao gồm tài liệu nội bộ IT'));
+    stack.append(incLbl);
+  } else if (node.type === 'desk_action') {
+    const actSel = el('select'); actSel.disabled = !canEdit;
+    [['create_ticket', 'Tạo ticket mới'], ['add_comment', 'Thêm ghi chú / bình luận'], ['update_ticket', 'Cập nhật trạng thái / ưu tiên'], ['list_tickets', 'Lấy danh sách ticket']].forEach(([v, l]) => actSel.append(new Option(l, v, false, v === (cfg.action || 'create_ticket'))));
+    actSel.addEventListener('change', () => { cfg.action = actSel.value; renderInspector(); });
+    const al = el('label', '', 'Thao tác Desk'); al.append(actSel);
+    stack.append(al);
+    if (cfg.action === 'create_ticket' || !cfg.action) {
+      stack.append(
+        mkField('Tiêu đề ticket', cfg.title, v => { cfg.title = v; }),
+        mkField('Mô tả', cfg.description, v => { cfg.description = v; }, { textarea: true }),
+        mkField('Mức độ (low/medium/high/urgent)', cfg.priority || 'medium', v => { cfg.priority = v; }),
+      );
+    } else if (cfg.action === 'add_comment') {
+      stack.append(
+        mkField('Mã Ticket Desk (vd: {{trigger.ticketCode}})', cfg.ticketCode, v => { cfg.ticketCode = v; }),
+        mkField('Nội dung ghi chú', cfg.body, v => { cfg.body = v; }, { textarea: true }),
+      );
+      const intChk = el('input'); intChk.type = 'checkbox'; intChk.checked = cfg.isInternal !== false; intChk.disabled = !canEdit;
+      intChk.addEventListener('change', () => { cfg.isInternal = intChk.checked; });
+      const il = el('label'); il.style.flexDirection = 'row'; il.style.alignItems = 'center'; il.style.gap = '6px';
+      il.append(intChk, el('span', '', 'Chỉ ghi chú nội bộ IT'));
+      stack.append(il);
+    } else if (cfg.action === 'update_ticket') {
+      stack.append(
+        mkField('Mã Ticket Desk', cfg.ticketCode, v => { cfg.ticketCode = v; }),
+        mkField('Trạng thái mới (open/in_progress/waiting/resolved/closed)', cfg.status, v => { cfg.status = v; }),
+        mkField('Người phụ trách', cfg.assigneeName, v => { cfg.assigneeName = v; }),
+      );
+    } else if (cfg.action === 'list_tickets') {
+      stack.append(
+        mkField('Lọc trạng thái (trống = tất cả)', cfg.status, v => { cfg.status = v; }, { placeholder: 'open' }),
+        mkField('Giới hạn số dòng', cfg.limit ?? 20, v => { cfg.limit = Number(v || 20); }, { type: 'number' }),
+      );
+    }
+  } else if (node.type === 'chat_notify') {
+    const connSel = el('select'); connSel.disabled = !canEdit;
+    connSel.append(new Option('— Không dùng kết nối đã lưu —', '', false, !cfg.connectionId));
+    state.connections.filter(c => ['teams', 'slack', 'discord', 'telegram', 'http'].includes(c.kind)).forEach(c => connSel.append(new Option(`${c.name} (${c.kind})`, c.id, false, c.id === cfg.connectionId)));
+    connSel.addEventListener('change', () => { cfg.connectionId = connSel.value || ''; });
+    const cl = el('label', '', 'Kết nối Chat'); cl.append(connSel);
+    const chSel = el('select'); chSel.disabled = !canEdit;
+    [['teams', 'Microsoft Teams Card'], ['slack', 'Slack Block Kit'], ['telegram', 'Telegram HTML'], ['discord', 'Discord Embed']].forEach(([v, l]) => chSel.append(new Option(l, v, false, v === (cfg.channel || 'teams'))));
+    chSel.addEventListener('change', () => { cfg.channel = chSel.value; });
+    const chl = el('label', '', 'Định dạng kênh'); chl.append(chSel);
+    const sevSel = el('select'); sevSel.disabled = !canEdit;
+    [['info', 'Thông tin (Info)'], ['warn', 'Cảnh báo (Warn)'], ['critical', 'Khẩn cấp (Critical)']].forEach(([v, l]) => sevSel.append(new Option(l, v, false, v === (cfg.severity || 'info'))));
+    sevSel.addEventListener('change', () => { cfg.severity = sevSel.value; });
+    const sl = el('label', '', 'Mức độ'); sl.append(sevSel);
+    stack.append(
+      cl, chl, sl,
+      mkField('Webhook URL (nếu chưa chọn kết nối)', cfg.url, v => { cfg.url = v; }),
+      mkField('Tiêu đề', cfg.title, v => { cfg.title = v; }),
+      mkField('Nội dung', cfg.message, v => { cfg.message = v; }, { textarea: true }),
+      mkField('Nút liên kết URL (tùy chọn)', cfg.linkUrl, v => { cfg.linkUrl = v; }),
+    );
+  } else if (node.type === 'webhook_response') {
+    stack.append(
+      mkField('HTTP Status Code', cfg.statusCode ?? 200, v => { cfg.statusCode = Number(v || 200); }, { type: 'number' }),
+      mkField('JSON Body phản hồi', JSON.stringify(cfg.body ?? { ok: true }, null, 2), v => {
+        try { cfg.body = JSON.parse(v); } catch { cfg.body = v; }
+      }, { textarea: true, mono: true }),
+    );
+  } else if (node.type === 'html_extract') {
+    stack.append(
+      mkField('URL trang web HTTPS công khai', cfg.url, v => { cfg.url = v; }),
+      mkField('Map CSS Selector (JSON)', JSON.stringify(cfg.selectors || { heading: 'h1' }, null, 2), v => {
+        try { cfg.selectors = JSON.parse(v); } catch { /* keep last valid */ }
+      }, { textarea: true, mono: true }),
+    );
+  } else if (node.type === 'rss_reader') {
+    stack.append(
+      mkField('RSS / Atom URL (HTTPS)', cfg.url, v => { cfg.url = v; }),
+      mkField('Số bài tối đa', cfg.limit ?? 10, v => { cfg.limit = Number(v || 10); }, { type: 'number' }),
+    );
+    const dChk = el('input'); dChk.type = 'checkbox'; dChk.checked = Boolean(cfg.dedup); dChk.disabled = !canEdit;
+    dChk.addEventListener('change', () => { cfg.dedup = dChk.checked; });
+    const dl = el('label'); dl.style.flexDirection = 'row'; dl.style.alignItems = 'center'; dl.style.gap = '6px';
+    dl.append(dChk, el('span', '', 'Chống trùng bài đã đọc qua Data Store'));
+    stack.append(dl);
+  } else if (node.type === 'net_probe') {
+    const mSel = el('select'); mSel.disabled = !canEdit;
+    [['http', 'HTTP Endpoint Probe'], ['dns', 'DNS-over-HTTPS (1.1.1.1)']].forEach(([v, l]) => mSel.append(new Option(l, v, false, v === (cfg.mode || 'http'))));
+    mSel.addEventListener('change', () => { cfg.mode = mSel.value; renderInspector(); });
+    const ml = el('label', '', 'Chế độ'); ml.append(mSel);
+    stack.append(ml);
+    if (cfg.mode === 'dns') {
+      stack.append(
+        mkField('Tên miền', cfg.domain, v => { cfg.domain = v; }, { placeholder: 'cybersma.org' }),
+        mkField('Loại bản ghi (A/AAAA/CNAME/MX/TXT/NS)', cfg.recordType || 'A', v => { cfg.recordType = v; }),
+      );
+    } else {
+      stack.append(
+        mkField('URL HTTPS cần kiểm tra', cfg.url, v => { cfg.url = v; }),
+        mkField('HTTP Status mong đợi', cfg.expectedStatus ?? 200, v => { cfg.expectedStatus = Number(v || 200); }, { type: 'number' }),
+        mkField('Phải chứa chuỗi (tùy chọn)', cfg.containsText, v => { cfg.containsText = v; }),
+      );
+    }
+  } else if (node.type === 'data_format') {
+    const opSel = el('select'); opSel.disabled = !canEdit;
+    [['html_table', 'Mảng → Bảng HTML'], ['csv_build', 'Mảng → CSV'], ['markdown_html', 'Markdown → HTML'], ['json_parse', 'Chuỗi → JSON']].forEach(([v, l]) => opSel.append(new Option(l, v, false, v === (cfg.operation || 'html_table'))));
+    opSel.addEventListener('change', () => { cfg.operation = opSel.value; renderInspector(); });
+    const ol = el('label', '', 'Định dạng'); ol.append(opSel);
+    stack.append(ol);
+    if (cfg.operation === 'html_table' || cfg.operation === 'csv_build' || !cfg.operation) {
+      stack.append(
+        mkField('Đường dẫn mảng (vd: nodes.dk1.data.tickets)', cfg.sourceField, v => { cfg.sourceField = v; }),
+        mkField('Danh sách cột (cách nhau dấu phẩy)', Array.isArray(cfg.columns) ? cfg.columns.join(',') : (cfg.columns || ''), v => { cfg.columns = v; }),
+      );
+    } else {
+      stack.append(mkField('Nội dung đầu vào', cfg.input, v => { cfg.input = v; }, { textarea: true, mono: true }));
+    }
+  } else if (node.type === 'crypto_util') {
+    const opSel = el('select'); opSel.disabled = !canEdit;
+    [['sha256', 'SHA-256 Hash'], ['hmac_sha256', 'Tạo chữ ký HMAC-SHA256'], ['hmac_verify', 'Xác thực chữ ký HMAC'], ['base64_encode', 'Mã hóa Base64'], ['base64_decode', 'Giải mã Base64'], ['random_token', 'Sinh token ngẫu nhiên'], ['uuid', 'Sinh UUID v4']].forEach(([v, l]) => opSel.append(new Option(l, v, false, v === (cfg.operation || 'sha256'))));
+    opSel.addEventListener('change', () => { cfg.operation = opSel.value; renderInspector(); });
+    const ol = el('label', '', 'Phép toán'); ol.append(opSel);
+    stack.append(ol, mkField('Dữ liệu đầu vào', cfg.input, v => { cfg.input = v; }));
+    if (cfg.operation === 'hmac_sha256' || cfg.operation === 'hmac_verify') {
+      stack.append(mkField('Secret Key', cfg.secret, v => { cfg.secret = v; }));
+    }
+    if (cfg.operation === 'hmac_verify') {
+      stack.append(mkField('Chữ ký nhận được (vd: {{trigger.signature}})', cfg.signature, v => { cfg.signature = v; }));
+    }
+  } else if (node.type === 'google_sheets') {
+    const connSel = el('select'); connSel.disabled = !canEdit;
+    connSel.append(new Option('— Chọn kết nối Google Sheets —', '', false, !cfg.connectionId));
+    state.connections.filter(c => c.kind === 'google_sheets').forEach(c => connSel.append(new Option(c.name, c.id, false, c.id === cfg.connectionId)));
+    connSel.addEventListener('change', () => { cfg.connectionId = connSel.value || ''; });
+    const cl = el('label', '', 'Kết nối Service Account'); cl.append(connSel);
+    const opSel = el('select'); opSel.disabled = !canEdit;
+    [['read_rows', 'Đọc các dòng'], ['append_row', 'Thêm dòng mới'], ['lookup_row', 'Tra cứu 1 dòng']].forEach(([v, l]) => opSel.append(new Option(l, v, false, v === (cfg.operation || 'append_row'))));
+    opSel.addEventListener('change', () => { cfg.operation = opSel.value; renderInspector(); });
+    const ol = el('label', '', 'Thao tác'); ol.append(opSel);
+    stack.append(
+      cl, ol,
+      mkField('Spreadsheet ID (để trống = lấy từ kết nối)', cfg.spreadsheetId, v => { cfg.spreadsheetId = v; }),
+      mkField('Range (vd: Sheet1!A:D)', cfg.range || 'Sheet1!A:D', v => { cfg.range = v; }),
+    );
+    if (cfg.operation === 'append_row' || !cfg.operation) {
+      stack.append(mkField('Giá trị dòng (JSON array hoặc cách nhau dấu phẩy)', Array.isArray(cfg.values) ? JSON.stringify(cfg.values) : (cfg.values || ''), v => {
+        try { cfg.values = JSON.parse(v); } catch { cfg.values = v; }
+      }, { mono: true }));
+    } else if (cfg.operation === 'lookup_row') {
+      stack.append(
+        mkField('Tên cột cần tìm', cfg.matchColumn, v => { cfg.matchColumn = v; }),
+        mkField('Giá trị cần khớp', cfg.matchValue, v => { cfg.matchValue = v; }),
+      );
+    }
+  } else if (node.type === 'ai_node') {
+    const pSel = el('select'); pSel.disabled = !canEdit;
+    [['workers_ai', 'Cloudflare Workers AI (Free 50/ngày)'], ['gemini', 'Google Gemini (BYOK)'], ['openai', 'OpenAI / Tương thích (BYOK)']].forEach(([v, l]) => pSel.append(new Option(l, v, false, v === (cfg.provider || 'workers_ai'))));
+    pSel.addEventListener('change', () => { cfg.provider = pSel.value; renderInspector(); });
+    const pl = el('label', '', 'Nhà cung cấp AI'); pl.append(pSel);
+    const tSel = el('select'); tSel.disabled = !canEdit;
+    [['summarize', 'Tóm tắt tiếng Việt'], ['classify', 'Phân loại ticket (JSON)'], ['extract_json', 'Trích xuất JSON'], ['translate_vi', 'Dịch sang tiếng Việt'], ['custom', 'Prompt tùy chỉnh']].forEach(([v, l]) => tSel.append(new Option(l, v, false, v === (cfg.task || 'summarize'))));
+    tSel.addEventListener('change', () => { cfg.task = tSel.value; renderInspector(); });
+    const tl = el('label', '', 'Tác vụ'); tl.append(tSel);
+    stack.append(pl, tl);
+    if (cfg.provider === 'gemini' || cfg.provider === 'openai') {
+      const wantKind = cfg.provider === 'gemini' ? 'ai_gemini' : 'ai_openai';
+      const connSel = el('select'); connSel.disabled = !canEdit;
+      connSel.append(new Option('— Chọn kết nối API Key —', '', false, !cfg.connectionId));
+      state.connections.filter(c => c.kind === wantKind).forEach(c => connSel.append(new Option(c.name, c.id, false, c.id === cfg.connectionId)));
+      connSel.addEventListener('change', () => { cfg.connectionId = connSel.value || ''; });
+      const cl = el('label', '', 'Kết nối AI Key'); cl.append(connSel);
+      stack.append(cl);
+    }
+    stack.append(
+      mkField('Model (tùy chọn)', cfg.model, v => { cfg.model = v; }),
+      mkField('Nội dung đầu vào', cfg.input, v => { cfg.input = v; }, { textarea: true }),
+    );
+    if (cfg.task === 'extract_json') stack.append(mkField('Mô tả các trường JSON cần tách', cfg.schemaHint, v => { cfg.schemaHint = v; }));
+    if (cfg.task === 'custom') stack.append(mkField('System Prompt', cfg.systemPrompt, v => { cfg.systemPrompt = v; }, { textarea: true }));
   } else if (node.type === 'http_request') {
     const connSel = el('select'); connSel.disabled = !canEdit;
     connSel.append(new Option('— Không dùng kết nối đã lưu —', '', false, !cfg.connectionId));
@@ -796,14 +1031,27 @@ async function saveCurrentFlow() {
     if (state.draftFlow.id) {
       const res = await api(`/api/flows/${encodeURIComponent(state.draftFlow.id)}`, {
         method: 'PUT',
-        body: JSON.stringify({ name: state.draftFlow.name, description: state.draftFlow.description, triggerType: state.draftFlow.triggerType, graph: g }),
+        body: JSON.stringify({
+          name: state.draftFlow.name,
+          description: state.draftFlow.description,
+          triggerType: state.draftFlow.triggerType,
+          triggerConfig: state.draftFlow.triggerConfig || {},
+          graph: g,
+        }),
       });
       state.draftFlow = structuredClone(res.flow);
       toast('Đã lưu quy trình.');
     } else {
       const res = await api('/api/flows', {
         method: 'POST',
-        body: JSON.stringify({ name: state.draftFlow.name || 'Quy trình mới', description: state.draftFlow.description || '', triggerType: state.draftFlow.triggerType || 'webhook', graph: g, enabled: true }),
+        body: JSON.stringify({
+          name: state.draftFlow.name || 'Quy trình mới',
+          description: state.draftFlow.description || '',
+          triggerType: state.draftFlow.triggerType || 'webhook',
+          triggerConfig: state.draftFlow.triggerConfig || {},
+          graph: g,
+          enabled: true,
+        }),
       });
       state.selectedFlowId = res.flow.id;
       state.draftFlow = structuredClone(res.flow);
@@ -979,15 +1227,46 @@ function bindEvents() {
       await loadDatastore();
     } catch (err) { toast(err.message); }
   });
+  const connKindSel = document.getElementById('conn-kind-select');
+  const syncConnFields = () => {
+    const kind = connKindSel?.value || 'teams';
+    const isSheets = kind === 'google_sheets';
+    const isAi = kind === 'ai_gemini' || kind === 'ai_openai';
+    document.getElementById('conn-field-url').hidden = isSheets || kind === 'ai_gemini';
+    document.getElementById('conn-field-url').required = !isSheets && !isAi;
+    document.getElementById('conn-field-token').hidden = isSheets || isAi;
+    document.getElementById('conn-field-chat').hidden = kind !== 'telegram';
+    document.getElementById('conn-field-apikey').hidden = !isAi;
+    document.getElementById('conn-field-model').hidden = !isAi;
+    document.getElementById('conn-field-email').hidden = !isSheets;
+    document.getElementById('conn-field-pem').hidden = !isSheets;
+    document.getElementById('conn-field-sheet').hidden = !isSheets;
+  };
+  if (connKindSel) {
+    connKindSel.addEventListener('change', syncConnFields);
+    syncConnFields();
+  }
   document.getElementById('conn-form').addEventListener('submit', async event => {
     event.preventDefault();
     const form = event.currentTarget;
     try {
       await api('/api/connections', {
         method: 'POST',
-        body: JSON.stringify({ name: form.name.value, kind: form.kind.value, url: form.url.value, bearerToken: form.bearerToken.value, chatId: form.chatId.value }),
+        body: JSON.stringify({
+          name: form.name.value,
+          kind: form.kind.value,
+          url: form.url.value,
+          bearerToken: form.bearerToken.value,
+          chatId: form.chatId.value,
+          apiKey: form.apiKey.value,
+          model: form.model.value,
+          clientEmail: form.clientEmail.value,
+          privateKeyPem: form.privateKeyPem.value,
+          spreadsheetId: form.spreadsheetId.value,
+        }),
       });
       form.reset();
+      syncConnFields();
       toast('Đã mã hóa và lưu kết nối.');
       await Promise.all([loadConnections(), loadOverview()]);
     } catch (err) { toast(err.message); }
@@ -1029,7 +1308,14 @@ function bindEvents() {
             state.selectedFlowId = null;
             state.lastWebhookToken = '';
             state.lastTestResult = null;
-            state.draftFlow = { name: t.name, description: t.description, triggerType: t.triggerType, enabled: true, graph: structuredClone(t.graph) };
+            state.draftFlow = {
+              name: t.name,
+              description: t.description,
+              triggerType: t.triggerType,
+              triggerConfig: structuredClone(t.triggerConfig || {}),
+              enabled: true,
+              graph: structuredClone(t.graph),
+            };
             state.selection = { kind: 'trigger', id: 'trigger' };
             renderFlowList();
             renderCanvas();

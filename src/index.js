@@ -19,19 +19,31 @@ import {
   setWorkspaceLifecycle,
 } from './lifecycle.js';
 import { AUTOS_TEMPLATES } from './templates.js';
+import { evaluateScheduleBucket } from './schedule.js';
 import { sharedAutosUsage } from './usage.js';
 
-const APP_VERSION = '0.2.0';
+const APP_VERSION = '0.3.0';
 const ALLOWED_TRIGGERS = new Set([
   'manual',
   'webhook',
+  'schedule',
   'desk.ticket.created',
   'desk.sla.breached',
   'pulse.monitor.down',
   'pulse.monitor.recovered',
   'it_asset.ticket.created',
 ]);
-const ALLOWED_CONN_KINDS = new Set(['slack', 'telegram', 'discord', 'http', 'n8n']);
+const ALLOWED_CONN_KINDS = new Set([
+  'slack',
+  'teams',
+  'telegram',
+  'discord',
+  'http',
+  'n8n',
+  'google_sheets',
+  'ai_gemini',
+  'ai_openai',
+]);
 
 function json(body, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -226,6 +238,48 @@ export async function handleRequest(request, env, ctx) {
     return json({ ok: true, triggered: results.length, results });
   }
 
+  // --- Platform Cron Schedule tick (every 5 minutes) ---
+  if (path === '/api/integrations/schedule/tick' && request.method === 'POST') {
+    if (!isPortalServiceAuthorized(request, env)) {
+      return json({ error: 'Schedule service chưa được xác thực' }, 401);
+    }
+    const body = await readJson(request);
+    const nowSec = Number(body.nowSec || Math.floor(Date.now() / 1000));
+    const res = await env.DB.prepare(
+      "SELECT * FROM autos_flows WHERE trigger_type = 'schedule' AND enabled = 1 LIMIT 50",
+    ).all();
+    const flows = res?.results || [];
+    let triggered = 0;
+    let skipped = 0;
+    const results = [];
+    for (const flow of flows) {
+      const lifecycle = await getWorkspaceLifecycle(env.DB, flow.workspace_id);
+      if (lifecycle !== 'active') { skipped += 1; continue; }
+      const trigCfg = parseJsonSafe(flow.trigger_config_json, {});
+      const evalRes = evaluateScheduleBucket(trigCfg, nowSec);
+      if (!evalRes.due || flow.last_scheduled_bucket === evalRes.bucket) {
+        skipped += 1;
+        continue;
+      }
+      await env.DB.prepare(
+        'UPDATE autos_flows SET last_scheduled_bucket = ? WHERE workspace_id = ? AND id = ?',
+      ).bind(evalRes.bucket, flow.workspace_id, flow.id).run();
+      try {
+        const out = await executeFlow(env, flow.workspace_id, flow, {
+          scheduledAt: new Date(nowSec * 1000).toISOString(),
+          localTime: evalRes.localTime,
+          bucket: evalRes.bucket,
+          mode: trigCfg.mode || 'daily_at',
+        }, { triggerSource: 'schedule', nowSec });
+        triggered += 1;
+        results.push({ flowId: flow.id, status: out.status, bucket: evalRes.bucket });
+      } catch (err) {
+        results.push({ flowId: flow.id, status: 'failed', errorMessage: err?.message || 'error' });
+      }
+    }
+    return json({ ok: true, checked: flows.length, triggered, skipped, results });
+  }
+
   // --- Incoming public webhook endpoint ---
   const whMatch = /^\/wh\/([^/]+)$/.exec(path);
   if (whMatch && request.method === 'POST') {
@@ -255,6 +309,17 @@ export async function handleRequest(request, env, ctx) {
     try {
       const result = await executeFlow(env, ws.workspace_id, flow, payload, { triggerSource: 'webhook', depth });
       trackUsage(ctx, env, ws.workspace_id, startMs, 3, 3);
+      if (result.webhookResponse) {
+        const wr = result.webhookResponse;
+        const bodyText = typeof wr.body === 'string' ? wr.body : JSON.stringify(wr.body);
+        return new Response(bodyText, {
+          status: wr.statusCode || 200,
+          headers: {
+            'content-type': wr.contentType || 'application/json; charset=utf-8',
+            'cache-control': 'no-store',
+          },
+        });
+      }
       return json(result, result.ok ? 200 : 502);
     } catch (err) {
       return json({ error: err?.message || 'Lỗi thực thi quy trình.' }, err?.status || 500);
@@ -566,15 +631,36 @@ export async function handleRequest(request, env, ctx) {
     const name = String(body.name || '').trim().slice(0, 120);
     const kind = ALLOWED_CONN_KINDS.has(body.kind) ? body.kind : 'http';
     const rawUrl = String(body.url || '').trim();
-    if (!name || !rawUrl) return json({ error: 'Vui lòng nhập tên kết nối và URL HTTPS.' }, 400);
-    const safe = isSafeExternalUrl(rawUrl);
-    if (!safe.ok) return json({ error: safe.reason }, 400);
-    const secret = env.AUTOS_ENCRYPTION_KEY || env.AUTOS_SESSION_SECRET;
-    const enc = await encryptJson({
-      url: safe.url,
+    const isUrlOptional = kind === 'google_sheets' || kind === 'ai_gemini' || kind === 'ai_openai';
+    if (!name) return json({ error: 'Vui lòng nhập tên kết nối.' }, 400);
+    if (!isUrlOptional && !rawUrl) return json({ error: 'Vui lòng nhập URL HTTPS.' }, 400);
+
+    let safeUrl = '';
+    if (rawUrl) {
+      const safe = isSafeExternalUrl(rawUrl);
+      if (!safe.ok) return json({ error: safe.reason }, 400);
+      safeUrl = safe.url;
+    }
+
+    const secretPayload = {
+      url: safeUrl,
       bearerToken: String(body.bearerToken || '').trim(),
       chatId: String(body.chatId || '').trim(),
-    }, secret);
+      apiKey: String(body.apiKey || '').trim(),
+      model: String(body.model || '').trim(),
+      clientEmail: String(body.clientEmail || '').trim(),
+      privateKeyPem: String(body.privateKeyPem || '').trim(),
+      spreadsheetId: String(body.spreadsheetId || '').trim(),
+    };
+    if (kind === 'google_sheets' && (!secretPayload.clientEmail || !secretPayload.privateKeyPem)) {
+      return json({ error: 'Kết nối Google Sheets cần Service Account Email và Private Key PEM.' }, 400);
+    }
+    if ((kind === 'ai_gemini' || kind === 'ai_openai') && !secretPayload.apiKey && !secretPayload.bearerToken) {
+      return json({ error: 'Vui lòng nhập API Key cho kết nối AI.' }, 400);
+    }
+
+    const secret = env.AUTOS_ENCRYPTION_KEY || env.AUTOS_SESSION_SECRET;
+    const enc = await encryptJson(secretPayload, secret);
     const id = crypto.randomUUID();
     const nowSec = Math.floor(Date.now() / 1000);
     await env.DB.prepare(`INSERT INTO autos_connections

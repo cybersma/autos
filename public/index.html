@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>CyberSMA Autos — Tự động hóa quy trình</title>
-  <link rel="stylesheet" href="app.css?v=2">
+  <link rel="stylesheet" href="app.css?v=3">
 </head>
 <body>
   <header class="topbar">
@@ -34,7 +34,7 @@
     <!-- Login Screen -->
     <section id="view-login" class="card narrow">
       <h1>CyberSMA Autos</h1>
-      <p class="muted">Trình dựng quy trình kéo-thả kiểu Make.com, 100% tiếng Việt: Router đa nhánh, Iterator/Aggregator, Data Store, Text Parser, Ngày giờ VN, Email M365, Webhook &amp; Ticket IT Asset.</p>
+      <p class="muted">Trình dựng quy trình kéo-thả kiểu Make.com, 100% tiếng Việt: 24 loại node — Schedule Cron, Event Desk/Pulse/IT Asset, Docs Search, Teams/Slack/Telegram, HTML Extractor, RSS, DNS/HTTP Probe, Format Bảng HTML/CSV, Crypto HMAC, Google Sheets &amp; Workers AI / Gemini / OpenAI.</p>
       <div class="feature-grid">
         <div class="feature-item"><strong>20 quy trình</strong><span>Đang bật đồng thời / workspace</span></div>
         <div class="feature-item"><strong>Không giới hạn</strong><span>Số node &amp; nhánh mỗi quy trình</span></div>
@@ -55,7 +55,7 @@
             <button type="button" class="btn-primary btn-sm" id="new-flow-btn" hidden>+ Mới</button>
           </div>
           <details id="template-picker" class="template-box" hidden>
-            <summary><strong>Mẫu tạo nhanh (7 mẫu)</strong></summary>
+            <summary><strong>Mẫu tạo nhanh (12 mẫu)</strong></summary>
             <div id="template-list" class="template-list"></div>
           </details>
           <div id="flow-list" class="flow-list"></div>
@@ -93,11 +93,13 @@
           </div>
 
           <div class="canvas-legend">
-            <span class="legend-dot trigger"></span> Trigger / CyberSMA
-            <span class="legend-dot flow"></span> Điều phối (Router / Iterator / Aggregator)
-            <span class="legend-dot data"></span> Dữ liệu (Data Store / Parser / Date / Var)
-            <span class="legend-dot ext"></span> Hành động (Email / HTTP / Ticket)
-            <small class="muted" style="margin:0 0 0 auto">Kéo bubble để di chuyển · Bấm <b>+</b> trên bubble để nối nhánh · Bấm nhãn giữa dây để đặt Filter</small>
+            <span class="legend-dot trigger"></span> Trigger
+            <span class="legend-dot cyber"></span> CyberSMA
+            <span class="legend-dot flow"></span> Điều phối
+            <span class="legend-dot data"></span> Dữ liệu / Net / Crypto
+            <span class="legend-dot ai"></span> AI
+            <span class="legend-dot ext"></span> Kết nối ngoài
+            <small class="muted" style="margin:0 0 0 auto">Kéo bubble · Bấm <b>+</b> nối nhánh · Bấm nhãn giữa dây đặt Filter</small>
           </div>
         </div>
 
@@ -130,21 +132,30 @@
         <div class="panel-head">
           <div>
             <h2>Kết nối bảo mật (AES-256-GCM)</h2>
-            <p class="muted">Lưu Webhook URL, Bearer Token hoặc Telegram Chat ID dạng mã hóa. Khóa bí mật không bao giờ hiển thị lại trên trình duyệt.</p>
+            <p class="muted">Lưu Webhook Teams/Slack/Discord/Telegram, Google Sheets Service Account hoặc API Key AI (Gemini/OpenAI) dạng mã hóa. Bí mật không bao giờ hiển thị lại.</p>
           </div>
         </div>
         <form id="conn-form" class="conn-form" hidden>
-          <input name="name" placeholder="Tên kết nối (vd: Slack kênh IT)" required maxlength="120">
-          <select name="kind">
+          <input name="name" placeholder="Tên kết nối (vd: Teams kênh IT)" required maxlength="120">
+          <select name="kind" id="conn-kind-select">
+            <option value="teams">Microsoft Teams Webhook</option>
             <option value="slack">Slack Webhook</option>
             <option value="discord">Discord Webhook</option>
             <option value="telegram">Telegram Bot API</option>
             <option value="n8n">n8n Webhook</option>
             <option value="http">HTTP / REST API</option>
+            <option value="google_sheets">Google Sheets (Service Account)</option>
+            <option value="ai_gemini">AI · Google Gemini (BYOK)</option>
+            <option value="ai_openai">AI · OpenAI / Tương thích (BYOK)</option>
           </select>
-          <input name="url" type="url" placeholder="https://hooks.slack.com/services/..." required>
-          <input name="bearerToken" type="password" placeholder="Bearer Token (tùy chọn)">
-          <input name="chatId" placeholder="Telegram Chat ID (tùy chọn)">
+          <input name="url" id="conn-field-url" type="url" placeholder="https://...">
+          <input name="bearerToken" id="conn-field-token" type="password" placeholder="Bearer Token / Secret (tùy chọn)">
+          <input name="chatId" id="conn-field-chat" placeholder="Telegram Chat ID" hidden>
+          <input name="apiKey" id="conn-field-apikey" type="password" placeholder="API Key (Gemini / OpenAI)" hidden>
+          <input name="model" id="conn-field-model" placeholder="Model (vd: gemini-2.0-flash / gpt-4o-mini)" hidden>
+          <input name="clientEmail" id="conn-field-email" placeholder="Service Account Email" hidden>
+          <textarea name="privateKeyPem" id="conn-field-pem" class="mono" rows="2" placeholder="-----BEGIN PRIVATE KEY-----..." hidden></textarea>
+          <input name="spreadsheetId" id="conn-field-sheet" placeholder="Spreadsheet ID mặc định (tùy chọn)" hidden>
           <button type="submit" class="btn-primary btn-sm">Lưu kết nối</button>
         </form>
         <div id="conn-list" class="list-stack"></div>
@@ -165,6 +176,6 @@
   </main>
 
   <div id="toast" class="toast" hidden></div>
-  <script src="app.js?v=2" defer></script>
+  <script src="app.js?v=3" defer></script>
 </body>
 </html>

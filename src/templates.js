@@ -1,4 +1,4 @@
-// 7 built-in 1-click Vietnamese v2 graph workflow templates (Make.com style) for CyberSMA Autos.
+// 12 built-in 1-click Vietnamese v2 graph workflow templates (Make.com style) for CyberSMA Autos v0.3.0.
 
 export const AUTOS_TEMPLATES = [
   {
@@ -132,6 +132,106 @@ export const AUTOS_TEMPLATES = [
       edges: [
         { id: 'ed1', source: 'trigger', target: 'h1', label: '', isFallback: false, isErrorRoute: false, filter: null },
         { id: 'ed2', source: 'h1', target: 'em1', label: 'Khi lỗi', isFallback: false, isErrorRoute: true, filter: null },
+      ],
+    },
+  },
+  {
+    id: 'desk-ticket-enrich',
+    name: 'Desk Ticket mới → Tra thiết bị IT Asset + Docs → Ghi chú nội bộ',
+    description: 'Tự động đính kèm thiết bị/license nhân viên đang giữ và bài Docs gợi ý vào ghi chú nội bộ của ticket Desk.',
+    triggerType: 'desk.ticket.created',
+    graph: {
+      version: 2,
+      triggerUi: { x: 60, y: 190 },
+      nodes: [
+        { id: 'ia1', type: 'it_asset_lookup', name: 'Tra IT Asset', ui: { x: 250, y: 120 }, onError: 'ignore', config: { query: '{{trigger.requesterEmail}}' } },
+        { id: 'dc1', type: 'docs_search', name: 'Tìm bài Docs', ui: { x: 250, y: 260 }, onError: 'ignore', config: { query: '{{trigger.title}}', includeInternal: true, limit: 3 } },
+        { id: 'dk1', type: 'desk_action', name: 'Ghi chú nội bộ', ui: { x: 480, y: 190 }, onError: 'stop', config: { action: 'add_comment', ticketCode: '{{trigger.ticketCode}}', isInternal: true, body: '🤖 Hồ sơ IT Asset: {{nodes.ia1.data.employee.department}} | Trạng thái: {{nodes.ia1.data.employee.status}}\n📚 Bài Docs gợi ý: {{nodes.dc1.data.top.title}} ({{nodes.dc1.data.top.url}})' } },
+      ],
+      edges: [
+        { id: 'ed1', source: 'trigger', target: 'ia1', label: '', isFallback: false, isErrorRoute: false, filter: null },
+        { id: 'ed2', source: 'ia1', target: 'dc1', label: '', isFallback: false, isErrorRoute: false, filter: null },
+        { id: 'ed3', source: 'dc1', target: 'dk1', label: '', isFallback: false, isErrorRoute: false, filter: null },
+      ],
+    },
+  },
+  {
+    id: 'pulse-down-desk-chat',
+    name: 'Pulse Monitor Down → Tạo Ticket Desk + Cảnh báo Chat',
+    description: 'Khi website/dịch vụ trên Pulse bị sập, tự mở ticket khẩn cấp trên Desk và bắn cảnh báo Teams/Slack/Telegram.',
+    triggerType: 'pulse.monitor.down',
+    graph: {
+      version: 2,
+      triggerUi: { x: 60, y: 190 },
+      nodes: [
+        { id: 'dk1', type: 'desk_action', name: 'Mở Ticket Desk', ui: { x: 260, y: 190 }, onError: 'stop', config: { action: 'create_ticket', title: '[DOWN] {{trigger.siteName}}', description: 'URL: {{trigger.url}}\nChi tiết: {{trigger.detail}}', category: 'network', priority: 'urgent' } },
+        { id: 'ch1', type: 'chat_notify', name: 'Cảnh báo Chat', ui: { x: 480, y: 190 }, onError: 'stop', config: { channel: 'teams', severity: 'critical', title: 'Dịch vụ sập: {{trigger.siteName}}', message: '{{trigger.url}} — {{trigger.detail}}\nTicket Desk: {{nodes.dk1.data.ticket.ticketCode}}', linkUrl: '{{trigger.url}}', linkLabel: 'Kiểm tra dịch vụ' } },
+      ],
+      edges: [
+        { id: 'ed1', source: 'trigger', target: 'dk1', label: '', isFallback: false, isErrorRoute: false, filter: null },
+        { id: 'ed2', source: 'dk1', target: 'ch1', label: '', isFallback: false, isErrorRoute: false, filter: null },
+      ],
+    },
+  },
+  {
+    id: 'daily-desk-digest-email',
+    name: 'Lịch 8h sáng → Tổng hợp Ticket Desk → Bảng HTML → Email M365',
+    description: 'Chạy mỗi ngày lúc 08:00 giờ VN, lấy danh sách ticket đang mở, dựng bảng HTML đẹp và gửi email báo cáo.',
+    triggerType: 'schedule',
+    triggerConfig: { mode: 'daily_at', time: '08:00', timezone: 'Asia/Ho_Chi_Minh' },
+    graph: {
+      version: 2,
+      triggerUi: { x: 60, y: 190 },
+      nodes: [
+        { id: 'dk1', type: 'desk_action', name: 'Lấy ticket mở', ui: { x: 250, y: 190 }, onError: 'stop', config: { action: 'list_tickets', status: 'open', limit: 30 } },
+        { id: 'fm1', type: 'data_format', name: 'Dựng bảng HTML', ui: { x: 460, y: 190 }, onError: 'stop', config: { operation: 'html_table', sourceField: 'nodes.dk1.data.tickets', columns: 'ticketCode,title,priority,requesterName' } },
+        { id: 'em1', type: 'send_email', name: 'Gửi Email báo cáo', ui: { x: 680, y: 190 }, onError: 'stop', config: { to: 'admin@company.com', subject: '[Desk 8h] {{nodes.dk1.data.count}} ticket đang mở', text: 'Có {{nodes.dk1.data.count}} ticket đang chờ xử lý.', html: '<h3>Báo cáo CyberSMA Desk ({{nodes.dk1.data.count}} ticket)</h3>{{nodes.fm1.data.html}}' } },
+      ],
+      edges: [
+        { id: 'ed1', source: 'trigger', target: 'dk1', label: '', isFallback: false, isErrorRoute: false, filter: null },
+        { id: 'ed2', source: 'dk1', target: 'fm1', label: '', isFallback: false, isErrorRoute: false, filter: null },
+        { id: 'ed3', source: 'fm1', target: 'em1', label: '', isFallback: false, isErrorRoute: false, filter: null },
+      ],
+    },
+  },
+  {
+    id: 'rss-security-ai-chat',
+    name: 'Lịch 30 phút → RSS bảo mật (chống trùng) → AI tóm tắt → Chat',
+    description: 'Quét tin RSS bảo mật mỗi 30 phút, chỉ xử lý tin mới qua Data Store, tóm tắt tiếng Việt bằng Workers AI miễn phí.',
+    triggerType: 'schedule',
+    triggerConfig: { mode: 'every_30m', timezone: 'Asia/Ho_Chi_Minh' },
+    graph: {
+      version: 2,
+      triggerUi: { x: 60, y: 190 },
+      nodes: [
+        { id: 'rs1', type: 'rss_reader', name: 'Đọc RSS mới', ui: { x: 250, y: 190 }, onError: 'stop', config: { url: 'https://www.cloudflarestatus.com/history.rss', limit: 5, dedup: true } },
+        { id: 'ai1', type: 'ai_node', name: 'AI tóm tắt', ui: { x: 470, y: 190 }, onError: 'ignore', config: { provider: 'workers_ai', task: 'summarize', input: '{{nodes.rs1.data.newItems}}' } },
+        { id: 'ch1', type: 'chat_notify', name: 'Báo nhóm IT', ui: { x: 690, y: 190 }, onError: 'stop', config: { channel: 'slack', severity: 'info', title: 'Cập nhật RSS ({{nodes.rs1.data.newCount}} tin mới)', message: '{{nodes.ai1.data.text}}' } },
+      ],
+      edges: [
+        { id: 'ed1', source: 'trigger', target: 'rs1', label: '', isFallback: false, isErrorRoute: false, filter: null },
+        { id: 'ed2', source: 'rs1', target: 'ai1', label: 'Có tin mới', isFallback: false, isErrorRoute: false, filter: { field: 'nodes.rs1.data.newCount', operator: 'gt', value: '0' } },
+        { id: 'ed3', source: 'ai1', target: 'ch1', label: '', isFallback: false, isErrorRoute: false, filter: null },
+      ],
+    },
+  },
+  {
+    id: 'webhook-hmac-sheets-reply',
+    name: 'Webhook → Xác thực HMAC → Ghi Google Sheets → Trả JSON',
+    description: 'Biến Autos thành mini-API bảo mật: kiểm tra chữ ký webhook, ghi dòng vào Google Sheets và trả JSON tùy biến.',
+    triggerType: 'webhook',
+    graph: {
+      version: 2,
+      triggerUi: { x: 60, y: 190 },
+      nodes: [
+        { id: 'cr1', type: 'crypto_util', name: 'Verify HMAC', ui: { x: 250, y: 190 }, onError: 'stop', config: { operation: 'hmac_verify', input: '{{trigger.message}}', signature: '{{trigger.signature}}', secret: 'THAY_SECRET_CUA_BAN', failOnMismatch: true } },
+        { id: 'gs1', type: 'google_sheets', name: 'Ghi Sheets', ui: { x: 460, y: 190 }, onError: 'stop', config: { operation: 'append_row', range: 'Sheet1!A:D', values: ['{{trigger.title}}', '{{trigger.message}}', '{{trigger.email}}', 'OK'] } },
+        { id: 'wr1', type: 'webhook_response', name: 'Trả JSON', ui: { x: 680, y: 190 }, onError: 'stop', config: { statusCode: 201, body: { ok: true, range: '{{nodes.gs1.data.updatedRange}}' } } },
+      ],
+      edges: [
+        { id: 'ed1', source: 'trigger', target: 'cr1', label: '', isFallback: false, isErrorRoute: false, filter: null },
+        { id: 'ed2', source: 'cr1', target: 'gs1', label: '', isFallback: false, isErrorRoute: false, filter: null },
+        { id: 'ed3', source: 'gs1', target: 'wr1', label: '', isFallback: false, isErrorRoute: false, filter: null },
       ],
     },
   },

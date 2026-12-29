@@ -19,6 +19,7 @@ PLATFORM_USAGE_STATUS_URL = "https://cybersma.org/api/internal/usage/status"
 MAX_ACTIVE_FLOWS = "20"
 MAX_RUNS_PER_DAY = "1000"
 LOG_RETENTION_DAYS = "7"
+MAX_AI_CALLS_PER_DAY = "50"
 
 [[d1_databases]]
 binding = "DB"
@@ -30,3 +31,6 @@ migrations_table = "autos_d1_migrations"
 [[services]]
 binding = "PLATFORM_SERVICE"
 service = "cybersma-platform"
+
+[ai]
+binding = "AI"
