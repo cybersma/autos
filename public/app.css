@@ -608,13 +608,13 @@ button, input, select, textarea { font-family: inherit; }
 .icon-btn svg { width: 17px; height: 17px; }
 
 /* Canvas Modules & SVG Bezier Edges */
-.canvas-edges { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
+.canvas-edges { position: absolute; inset: 0; pointer-events: none; overflow: visible; z-index: 2; }
 .canvas-edge-path { fill: none; stroke: #8c96a8; stroke-width: 3.5; cursor: pointer; pointer-events: stroke; transition: stroke 0.12s ease; }
 .canvas-edge-path:hover, .canvas-edge-path.is-selected { stroke: var(--brand); stroke-width: 4.5; }
 .canvas-edge-path.is-fallback { stroke: #16a34a; stroke-dasharray: 8 5; }
 .canvas-edge-path.is-error { stroke: var(--err); stroke-dasharray: 5 5; }
 .canvas-edge-path.is-disabled { stroke: #94a3b8; stroke-dasharray: 4 6; opacity: 0.45; }
-.canvas-edge-pills { position: absolute; inset: 0; pointer-events: none; }
+.canvas-edge-pills { position: absolute; inset: 0; pointer-events: none; z-index: 4; }
 .edge-pill-group {
   position: absolute;
   transform: translate(-50%, -50%);
@@ -728,9 +728,10 @@ button, input, select, textarea { font-family: inherit; }
 .filter-link-btn:hover { text-decoration: underline; }
 .filter-actions-bar { display: flex; gap: 8px; }
 
-.canvas-nodes { position: absolute; inset: 0; }
+.canvas-nodes { position: absolute; inset: 0; pointer-events: none; z-index: 5; }
 .node-wrap {
   position: absolute;
+  pointer-events: auto;
   width: 112px;
   display: flex;
   flex-direction: column;
