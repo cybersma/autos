@@ -513,8 +513,138 @@ function nextEdgeId(graph) {
   return `ed${max + 1}`;
 }
 
+// --- SPA URL Router (History API + deep links + human-readable workflow IDs) ---
+const VALID_OV_TABS = new Set(['workflows', 'credentials', 'executions', 'variables', 'datastore']);
+const TAB_TITLES = {
+  workflows: 'Quy trình',
+  credentials: 'Kết nối',
+  executions: 'Nhật ký chạy',
+  variables: 'Biến',
+  datastore: 'Bảng dữ liệu',
+};
+
+function flowUrlSlug(flow) {
+  if (!flow?.id) return 'new';
+  return encodeURIComponent(flow.flowCode || flow.id);
+}
+
+function buildRoutePath({ view = state.activeView, tab = state.overviewTab, flow = state.draftFlow, historyOpen = state.historyOpen, runId = state.viewingRunId } = {}) {
+  if (view === 'templates') return '/templates';
+  if (view === 'webhooks') return '/webhooks';
+  if (view === 'editor') {
+    if (!flow?.id) return '/workflows/new';
+    const slug = flowUrlSlug(flow);
+    if (runId) return `/workflows/${slug}/executions/${encodeURIComponent(runId)}`;
+    if (historyOpen) return `/workflows/${slug}/executions`;
+    return `/workflows/${slug}`;
+  }
+  const safeTab = VALID_OV_TABS.has(tab) ? tab : 'workflows';
+  return `/${safeTab}`;
+}
+
+function buildDocumentTitle({ view = state.activeView, tab = state.overviewTab, flow = state.draftFlow } = {}) {
+  const base = 'CyberSMA Autos';
+  if (view === 'templates') return `Thư viện mẫu — ${base}`;
+  if (view === 'webhooks') return `Incoming Webhooks — ${base}`;
+  if (view === 'editor') {
+    const code = flow?.flowCode ? `${flow.flowCode} · ` : '';
+    const name = flow?.name || 'Quy trình mới';
+    return `${code}${name} — ${base}`;
+  }
+  return `${TAB_TITLES[tab] || 'Tổng quan'} — ${base}`;
+}
+
+function syncUrl(path, { replace = false, title = null } = {}) {
+  if (typeof window === 'undefined' || !window.history) return;
+  const nextTitle = title || buildDocumentTitle();
+  document.title = nextTitle;
+  if (window.location.pathname === path) return;
+  const fn = replace ? 'replaceState' : 'pushState';
+  window.history[fn]({ path }, nextTitle, path);
+}
+
+function findFlowByParam(param) {
+  let key = '';
+  try { key = decodeURIComponent(String(param || '')).trim(); } catch { key = String(param || '').trim(); }
+  if (!key) return null;
+  const low = key.toLowerCase();
+  return state.flows.find(f => f.id === key || String(f.flowCode || '').toLowerCase() === low) || null;
+}
+
+async function applyRouteFromUrl({ replace = true } = {}) {
+  const rawPath = (window.location.pathname || '/').replace(/\/+$/, '') || '/';
+  if (rawPath === '/' || rawPath === '/workflows') {
+    switchView('overview', 'workflows', { skipUrl: true });
+    syncUrl('/workflows', { replace: true });
+    return;
+  }
+  const singleTab = rawPath.slice(1);
+  if (VALID_OV_TABS.has(singleTab)) {
+    switchView('overview', singleTab, { skipUrl: true });
+    syncUrl(`/${singleTab}`, { replace });
+    return;
+  }
+  if (rawPath === '/templates') {
+    switchView('templates', null, { skipUrl: true });
+    syncUrl('/templates', { replace });
+    return;
+  }
+  if (rawPath === '/webhooks') {
+    switchView('webhooks', null, { skipUrl: true });
+    syncUrl('/webhooks', { replace });
+    return;
+  }
+  const wfMatch = /^\/workflows\/([^/]+)(?:\/executions(?:\/([^/]+))?)?$/.exec(rawPath);
+  if (wfMatch) {
+    const [, wfParam, runParam] = wfMatch;
+    if (wfParam === 'new') {
+      if (!state.me?.canEdit) {
+        switchView('overview', 'workflows', { skipUrl: true });
+        syncUrl('/workflows', { replace: true });
+        return;
+      }
+      openFlowInEditor({
+        name: 'Quy trình mới',
+        description: '',
+        triggerType: 'webhook',
+        triggerConfig: {},
+        enabled: true,
+        graph: { version: 2, triggerUi: { x: 140, y: 240 }, nodes: [], edges: [] },
+      }, { skipUrl: true });
+      syncUrl('/workflows/new', { replace: true });
+      return;
+    }
+    const flow = findFlowByParam(wfParam);
+    if (!flow) {
+      toast('Không tìm thấy quy trình.');
+      switchView('overview', 'workflows', { skipUrl: true });
+      syncUrl('/workflows', { replace: true });
+      return;
+    }
+    const hasExecSegment = rawPath.includes('/executions');
+    let runId = '';
+    if (runParam) {
+      try { runId = decodeURIComponent(runParam); } catch { runId = runParam; }
+    }
+    openFlowInEditor(flow, { skipUrl: true, skipAutoLatest: Boolean(runId) });
+    if (hasExecSegment) {
+      state.historyOpen = true;
+      renderHistoryDrawer();
+      await loadEditorHistory();
+      if (runId) {
+        const run = state.historyRuns.find(r => r.id === runId);
+        if (run) await inspectHistoricalRun(run, { skipUrl: true });
+      }
+    }
+    syncUrl(buildRoutePath({ view: 'editor', flow, historyOpen: hasExecSegment, runId: state.viewingRunId }), { replace: true });
+    return;
+  }
+  switchView('overview', 'workflows', { skipUrl: true });
+  syncUrl('/workflows', { replace: true });
+}
+
 // --- Navigation between Studio Views & n8n Overview Tabs ---
-function switchView(view, ovTab = null) {
+function switchView(view, ovTab = null, { skipUrl = false, replace = false } = {}) {
   state.activeView = view;
   if (ovTab) state.overviewTab = ovTab;
   const views = ['overview', 'editor', 'templates', 'webhooks'];
@@ -531,15 +661,18 @@ function switchView(view, ovTab = null) {
   });
   closeAppPicker();
   if (view === 'overview') {
-    switchOverviewTab(state.overviewTab);
+    switchOverviewTab(state.overviewTab, { skipUrl: true });
     renderOverviewKpis();
   }
   if (view === 'templates') renderTemplatesView();
   if (view === 'webhooks') renderWebhooksView();
   if (view === 'editor') renderEditor();
+  if (!skipUrl && view !== 'editor') {
+    syncUrl(buildRoutePath({ view, tab: state.overviewTab }), { replace });
+  }
 }
 
-function switchOverviewTab(tab) {
+function switchOverviewTab(tab, { skipUrl = false, replace = false } = {}) {
   state.overviewTab = tab;
   document.querySelectorAll('.ov-tab').forEach(b => b.classList.toggle('is-active', b.dataset.ovTab === tab));
   ['workflows', 'credentials', 'executions', 'variables', 'datastore'].forEach(t => {
@@ -556,9 +689,12 @@ function switchOverviewTab(tab) {
   if (tab === 'executions') loadRuns();
   if (tab === 'variables') loadVariables();
   if (tab === 'datastore') loadDatastore();
+  if (!skipUrl && state.activeView === 'overview') {
+    syncUrl(buildRoutePath({ view: 'overview', tab }), { replace });
+  }
 }
 
-function openFlowInEditor(flow, { skipAutoLatest = false } = {}) {
+function openFlowInEditor(flow, { skipAutoLatest = false, skipUrl = false, replace = false } = {}) {
   state.selectedFlowId = flow.id || null;
   state.draftFlow = structuredClone(flow);
   ensureGraph(state.draftFlow);
@@ -575,7 +711,12 @@ function openFlowInEditor(flow, { skipAutoLatest = false } = {}) {
   setDirty(!flow.id);
   renderHistoryDrawer();
   renderHistoryBanner();
-  switchView('editor');
+  switchView('editor', null, { skipUrl: true });
+  if (!skipUrl) {
+    syncUrl(buildRoutePath({ view: 'editor', flow: state.draftFlow, historyOpen: false, runId: null }), { replace });
+  } else {
+    document.title = buildDocumentTitle({ view: 'editor', flow: state.draftFlow });
+  }
 
   // Auto-load latest real run data so INPUT / OUTPUT JSON trees reflect actual flow payloads immediately
   if (flow.id && !skipAutoLatest) {
@@ -1358,7 +1499,7 @@ function renderEditorHistory() {
   }));
 }
 
-async function inspectHistoricalRun(run) {
+async function inspectHistoricalRun(run, { skipUrl = false } = {}) {
   if (!run || !state.draftFlow) return;
   state.viewingRunId = run.id;
   state.latestRunPayload = run.triggerPayload && typeof run.triggerPayload === 'object' ? structuredClone(run.triggerPayload) : {};
@@ -1370,6 +1511,9 @@ async function inspectHistoricalRun(run) {
     errorMessage: run.errorMessage || '',
     fromHistory: true,
   };
+  if (!skipUrl && state.draftFlow?.id) {
+    syncUrl(buildRoutePath({ view: 'editor', flow: state.draftFlow, historyOpen: true, runId: run.id }), { replace: true });
+  }
   renderHistoryBanner();
   renderEditorHistory();
   if (state.selection) renderInspectorDrawer();
@@ -1406,6 +1550,9 @@ function loadRunPayloadToEditor(run, { openFlow = false } = {}) {
   state.viewingRunId = null;
   state.execAnim.executedEdges = computeExecutedEdges(ensureGraph(state.draftFlow), run.stepsLog || []);
   state.selection = { kind: 'trigger', id: 'trigger' };
+  if (state.draftFlow?.id) {
+    syncUrl(buildRoutePath({ view: 'editor', flow: state.draftFlow, historyOpen: state.historyOpen, runId: null }), { replace: true });
+  }
   renderHistoryBanner();
   renderEditorHistory();
   renderEditorTopBars();
@@ -3553,6 +3700,7 @@ async function saveCurrentFlow() {
       state.selectedFlowId = res.flow.id;
       state.draftFlow = structuredClone(res.flow);
       state.lastWebhookToken = res.webhookToken || '';
+      syncUrl(buildRoutePath({ view: 'editor', flow: state.draftFlow }), { replace: true });
       toast('Đã tạo quy trình mới!');
     }
     setDirty(false);
@@ -3854,17 +4002,26 @@ function bindEvents() {
   document.getElementById('auto-layout-btn').addEventListener('click', autoLayoutGraph);
   document.getElementById('editor-runs-btn').addEventListener('click', () => {
     state.historyOpen = !state.historyOpen;
+    if (state.draftFlow?.id) {
+      syncUrl(buildRoutePath({ view: 'editor', flow: state.draftFlow, historyOpen: state.historyOpen, runId: state.historyOpen ? state.viewingRunId : null }), { replace: true });
+    }
     renderHistoryDrawer();
     if (state.historyOpen) loadEditorHistory();
   });
   document.getElementById('history-close-btn')?.addEventListener('click', () => {
     state.historyOpen = false;
+    if (state.draftFlow?.id) {
+      syncUrl(buildRoutePath({ view: 'editor', flow: state.draftFlow, historyOpen: false, runId: null }), { replace: true });
+    }
     renderHistoryDrawer();
   });
   document.getElementById('history-refresh-btn')?.addEventListener('click', loadEditorHistory);
   document.getElementById('history-status-filter')?.addEventListener('change', renderEditorHistory);
   document.getElementById('history-exit-btn')?.addEventListener('click', () => {
     state.viewingRunId = null;
+    if (state.draftFlow?.id) {
+      syncUrl(buildRoutePath({ view: 'editor', flow: state.draftFlow, historyOpen: state.historyOpen, runId: null }), { replace: true });
+    }
     renderHistoryBanner();
     renderEditorHistory();
   });
@@ -3999,7 +4156,11 @@ function bindEvents() {
 
   document.getElementById('logout-btn').addEventListener('click', async () => {
     await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
-    window.location.reload();
+    window.location.href = '/';
+  });
+
+  window.addEventListener('popstate', () => {
+    if (state.me?.authenticated) applyRouteFromUrl({ replace: true });
   });
 }
 
@@ -4031,5 +4192,5 @@ function bindEvents() {
   } catch { state.templates = []; }
 
   await Promise.all([loadOverview(), loadFlows(), loadConnections(), loadVariables()]);
-  switchView('overview', 'workflows');
+  await applyRouteFromUrl({ replace: true });
 })();
