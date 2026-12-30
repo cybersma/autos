@@ -330,7 +330,7 @@
       <label>Loại kết nối
         <select name="kind" id="cred-kind-select">
           <option value="teams">Microsoft Teams Webhook</option>
-          <option value="slack">Slack Webhook</option>
+          <option value="slack">Slack (Bot Token / Webhook)</option>
           <option value="discord">Discord Webhook</option>
           <option value="telegram">Telegram Bot API</option>
           <option value="n8n">n8n Webhook</option>
@@ -339,6 +339,21 @@
           <option value="ai_gemini">AI · Google Gemini (BYOK)</option>
           <option value="ai_openai">AI · OpenAI / Tương thích (BYOK)</option>
         </select>
+      </label>
+      <label id="cred-wrap-slack-auth" hidden>Kiểu xác thực Slack
+        <select name="authType" id="cred-slack-auth-select">
+          <option value="bot_token">Bot Access Token (xoxb-..., giống n8n)</option>
+          <option value="webhook">Incoming Webhook URL</option>
+        </select>
+      </label>
+      <label id="cred-wrap-slack-token" hidden>Access Token * <small class="muted" id="cred-slack-token-hint">(bắt buộc khi tạo mới)</small>
+        <input name="accessToken" id="cred-field-slack-token" type="password" placeholder="xoxb-...">
+      </label>
+      <label id="cred-wrap-slack-signing" hidden>Signing Secret <small class="muted" id="cred-slack-signing-hint">(tùy chọn, dùng xác thực HMAC)</small>
+        <input name="signingSecret" id="cred-field-slack-signing" type="password" placeholder="Nhập Slack Signing Secret">
+      </label>
+      <label id="cred-wrap-slack-channel" hidden>Kênh Slack mặc định (Channel ID hoặc #kênh)
+        <input name="defaultChannel" id="cred-field-slack-channel" placeholder="Vd: #it-alerts hoặc C0123456789">
       </label>
       <label id="cred-wrap-url">URL HTTPS
         <input name="url" id="cred-field-url" type="url" placeholder="https://...">
@@ -406,6 +421,6 @@
   </dialog>
 
   <div id="toast" class="toast" hidden></div>
-  <script src="app.js?v=8" defer></script>
+  <script src="app.js?v=9" defer></script>
 </body>
 </html>

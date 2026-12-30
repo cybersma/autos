@@ -95,11 +95,18 @@ function constantTimeEqual(a, b) {
 export async function runChatNotify(env, workspaceId, cfg, context, deps) {
   const { resolveConnectionConfig, renderTemplate, isSafeExternalUrl, fetchImpl, depth = 0 } = deps;
   const conn = cfg.connectionId ? await resolveConnectionConfig(env, workspaceId, cfg.connectionId) : null;
-  const rawUrl = String(renderTemplate(cfg.url || conn?.config?.url || '', context)).trim();
-  const safe = isSafeExternalUrl(rawUrl);
-  if (!safe.ok) throw new Error(safe.reason);
+  const overrideUrl = String(renderTemplate(cfg.url || '', context)).trim();
+  const connUrl = String(renderTemplate(conn?.config?.url || '', context)).trim();
+  const rawUrl = overrideUrl || connUrl;
 
   const channel = String(cfg.channel || conn?.kind || (rawUrl.includes('hooks.slack.com') ? 'slack' : rawUrl.includes('discord') ? 'discord' : rawUrl.includes('api.telegram.org') ? 'telegram' : 'teams')).toLowerCase();
+  const isSlackBotMode = channel === 'slack' && Boolean(conn?.config?.accessToken) && !overrideUrl;
+  let safeUrl = '';
+  if (!isSlackBotMode) {
+    const safe = isSafeExternalUrl(rawUrl);
+    if (!safe.ok) throw new Error(safe.reason);
+    safeUrl = safe.url;
+  }
   const severity = ['info', 'warn', 'critical'].includes(String(cfg.severity || '').toLowerCase())
     ? String(cfg.severity).toLowerCase()
     : 'info';
@@ -166,6 +173,35 @@ export async function runChatNotify(env, workspaceId, cfg, context, deps) {
     payload = { title, message, severity, linkUrl, linkLabel };
   }
 
+  if (isSlackBotMode) {
+    const targetChannel = String(renderTemplate(cfg.slackChannel || cfg.chatId || conn.config.defaultChannel || '', context)).trim();
+    if (!targetChannel) {
+      throw new Error('Thiếu kênh Slack (Channel ID hoặc #kênh — cấu hình ở node hoặc kết nối Slack).');
+    }
+    const res = await fetchWithTimeout(fetchImpl, 'https://slack.com/api/chat.postMessage', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json; charset=utf-8',
+        authorization: `Bearer ${conn.config.accessToken}`,
+        'user-agent': 'CyberSMA-Autos/0.4',
+      },
+      body: JSON.stringify({
+        channel: targetChannel,
+        text: payload.text,
+        blocks: payload.blocks,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data?.ok !== true) {
+      throw new Error(`Gửi Slack Bot API thất bại (${data?.error || `HTTP ${res.status}`}).`);
+    }
+    return {
+      status: 'success',
+      data: { channel: 'slack', mode: 'bot_token', targetChannel: data.channel || targetChannel, ts: data.ts || '', severity, title, httpStatus: res.status },
+      message: `Đã gửi Slack Bot tới ${targetChannel} (${severity}).`,
+    };
+  }
+
   const headers = {
     'content-type': 'application/json',
     'user-agent': 'CyberSMA-Autos/0.3',
@@ -173,7 +209,7 @@ export async function runChatNotify(env, workspaceId, cfg, context, deps) {
   };
   if (conn?.config?.bearerToken) headers.authorization = `Bearer ${conn.config.bearerToken}`;
 
-  const res = await fetchWithTimeout(fetchImpl, safe.url, {
+  const res = await fetchWithTimeout(fetchImpl, safeUrl, {
     method: 'POST',
     headers,
     body: JSON.stringify(payload),
@@ -537,7 +573,7 @@ export async function runCryptoUtil(env, workspaceId, cfg, context, deps) {
 
   if (op === 'hmac_sha256' || op === 'hmac_verify') {
     const conn = cfg.connectionId ? await resolveConnectionConfig(env, workspaceId, cfg.connectionId) : null;
-    const secret = String(renderTemplate(cfg.secret || conn?.config?.bearerToken || conn?.config?.apiKey || '', context));
+    const secret = String(renderTemplate(cfg.secret || conn?.config?.signingSecret || conn?.config?.bearerToken || conn?.config?.apiKey || '', context));
     if (!secret) throw new Error('Thiếu khóa bí mật (secret) để ký/xác thực HMAC.');
     const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
     const sig = toHex(await crypto.subtle.sign('HMAC', key, enc.encode(input)));

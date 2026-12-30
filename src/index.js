@@ -372,13 +372,19 @@ function extractSafeConnectionMeta(kind, config = {}) {
   if (config?.url) {
     try { host = new URL(config.url).hostname; } catch { host = ''; }
   }
+  const authType = kind === 'slack'
+    ? (config?.authType || (config?.accessToken ? 'bot_token' : 'webhook'))
+    : (config?.authType || '');
   return {
     host,
+    authType,
+    defaultChannel: config?.defaultChannel || '',
     model: config?.model || '',
     clientEmail: config?.clientEmail || '',
     spreadsheetId: config?.spreadsheetId || '',
     chatId: config?.chatId || '',
-    hasSecret: Boolean(config?.bearerToken || config?.apiKey || config?.privateKeyPem),
+    hasSigningSecret: Boolean(config?.signingSecret),
+    hasSecret: Boolean(config?.bearerToken || config?.apiKey || config?.privateKeyPem || config?.accessToken || config?.signingSecret),
   };
 }
 
@@ -741,7 +747,7 @@ function pemToPkcs8Bytes(pem) {
     const flowSteps = (flowsRes?.results || []).map(f => String(f.steps_json || ''));
     const connections = [];
     for (const r of res?.results || []) {
-      let meta = { host: '', model: '', clientEmail: '', spreadsheetId: '', chatId: '', hasSecret: false };
+      let meta = { host: '', authType: '', defaultChannel: '', model: '', clientEmail: '', spreadsheetId: '', chatId: '', hasSigningSecret: false, hasSecret: false };
       if (r.config_encrypted && r.config_iv) {
         try {
           const dec = await decryptJson(r.config_encrypted, r.config_iv, secret);
@@ -771,8 +777,19 @@ function pemToPkcs8Bytes(pem) {
     const name = String(body.name || '').trim().slice(0, 120);
     const kind = ALLOWED_CONN_KINDS.has(body.kind) ? body.kind : 'http';
     const rawUrl = String(body.url || '').trim();
-    const isUrlOptional = kind === 'google_sheets' || kind === 'ai_gemini' || kind === 'ai_openai';
+    const requestedAuthType = String(body.authType || '').trim().toLowerCase();
+    const rawAccessToken = String(body.accessToken || '').trim();
+    const slackAuthType = kind === 'slack'
+      ? (requestedAuthType === 'webhook'
+        ? 'webhook'
+        : (requestedAuthType === 'bot_token' || rawAccessToken ? 'bot_token' : (rawUrl ? 'webhook' : 'bot_token')))
+      : '';
+    const isSlackBot = kind === 'slack' && slackAuthType === 'bot_token';
+    const isUrlOptional = kind === 'google_sheets' || kind === 'ai_gemini' || kind === 'ai_openai' || isSlackBot;
     if (!name) return json({ error: 'Vui lòng nhập tên kết nối.' }, 400);
+    if (isSlackBot && !rawAccessToken) {
+      return json({ error: 'Vui lòng nhập Slack Access Token (xoxb-...).' }, 400);
+    }
     if (!isUrlOptional && !rawUrl) return json({ error: 'Vui lòng nhập URL HTTPS.' }, 400);
 
     let safeUrl = '';
@@ -784,6 +801,10 @@ function pemToPkcs8Bytes(pem) {
 
     const secretPayload = {
       url: safeUrl,
+      authType: slackAuthType || requestedAuthType,
+      accessToken: rawAccessToken,
+      signingSecret: String(body.signingSecret || '').trim(),
+      defaultChannel: String(body.defaultChannel || '').trim(),
       bearerToken: String(body.bearerToken || '').trim(),
       chatId: String(body.chatId || '').trim(),
       apiKey: String(body.apiKey || '').trim(),
@@ -833,7 +854,23 @@ function pemToPkcs8Bytes(pem) {
     try {
       const cfg = await decryptJson(row.config_encrypted, row.config_iv, secret);
       let message = 'Cấu hình hợp lệ và giải mã AES-256-GCM thành công.';
-      if (row.kind === 'google_sheets') {
+      const extraMeta = {};
+      if (row.kind === 'slack' && cfg.accessToken) {
+        const res = await fetch('https://slack.com/api/auth.test', {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${cfg.accessToken}`,
+            'content-type': 'application/json; charset=utf-8',
+          },
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data?.ok !== true) {
+          throw new Error(`Slack auth.test thất bại (${data?.error || `HTTP ${res.status}`}).`);
+        }
+        extraMeta.team = data.team || '';
+        extraMeta.botUser = data.user || '';
+        message = `Kết nối Slack thành công (Workspace: ${data.team || 'Slack'} · Bot: @${data.user || 'bot'}).`;
+      } else if (row.kind === 'google_sheets') {
         if (!cfg.clientEmail || !cfg.privateKeyPem) throw new Error('Thiếu Service Account Email hoặc Private Key PEM.');
         await crypto.subtle.importKey(
           'pkcs8',
@@ -856,7 +893,7 @@ function pemToPkcs8Bytes(pem) {
         if (row.kind === 'telegram' && !cfg.chatId) throw new Error('Thiếu Telegram Chat ID.');
         message = `URL HTTPS hợp lệ (${new URL(safe.url).hostname}), bảo vệ SSRF đạt chuẩn.`;
       }
-      return json({ ok: true, message, latencyMs: Math.max(1, Date.now() - t0) });
+      return json({ ok: true, message, ...extraMeta, latencyMs: Math.max(1, Date.now() - t0) });
     } catch (err) {
       return json({ ok: false, error: err?.message || 'Kiểm tra kết nối thất bại.', latencyMs: Math.max(1, Date.now() - t0) }, 400);
     }
@@ -877,7 +914,15 @@ function pemToPkcs8Bytes(pem) {
       const secret = env.AUTOS_ENCRYPTION_KEY || env.AUTOS_SESSION_SECRET;
       const prevCfg = await decryptJson(existing.config_encrypted, existing.config_iv, secret).catch(() => ({}));
       const rawUrl = body.url !== undefined ? String(body.url || '').trim() : String(prevCfg.url || '');
-      const isUrlOptional = existing.kind === 'google_sheets' || existing.kind === 'ai_gemini' || existing.kind === 'ai_openai';
+      const prevAuthType = prevCfg.authType || (prevCfg.accessToken ? 'bot_token' : 'webhook');
+      const requestedAuthType = String(body.authType || '').trim().toLowerCase();
+      const nextAuthType = existing.kind === 'slack'
+        ? (requestedAuthType === 'webhook' || requestedAuthType === 'bot_token'
+          ? requestedAuthType
+          : (String(body.accessToken || '').trim() ? 'bot_token' : prevAuthType))
+        : String(prevCfg.authType || '');
+      const isSlackBotNext = existing.kind === 'slack' && nextAuthType === 'bot_token';
+      const isUrlOptional = existing.kind === 'google_sheets' || existing.kind === 'ai_gemini' || existing.kind === 'ai_openai' || isSlackBotNext;
       if (!isUrlOptional && !rawUrl) return json({ error: 'Vui lòng nhập URL HTTPS.' }, 400);
       let safeUrl = '';
       if (rawUrl) {
@@ -888,6 +933,10 @@ function pemToPkcs8Bytes(pem) {
       // Blank secret fields intentionally preserve the previously encrypted secret.
       const merged = {
         url: safeUrl,
+        authType: nextAuthType,
+        accessToken: String(body.accessToken || '').trim() || String(prevCfg.accessToken || ''),
+        signingSecret: String(body.signingSecret || '').trim() || String(prevCfg.signingSecret || ''),
+        defaultChannel: body.defaultChannel !== undefined ? String(body.defaultChannel || '').trim() : String(prevCfg.defaultChannel || ''),
         bearerToken: String(body.bearerToken || '').trim() || String(prevCfg.bearerToken || ''),
         chatId: body.chatId !== undefined ? String(body.chatId || '').trim() : String(prevCfg.chatId || ''),
         apiKey: String(body.apiKey || '').trim() || String(prevCfg.apiKey || ''),
@@ -896,6 +945,9 @@ function pemToPkcs8Bytes(pem) {
         privateKeyPem: String(body.privateKeyPem || '').trim() || String(prevCfg.privateKeyPem || ''),
         spreadsheetId: body.spreadsheetId !== undefined ? String(body.spreadsheetId || '').trim() : String(prevCfg.spreadsheetId || ''),
       };
+      if (isSlackBotNext && !merged.accessToken) {
+        return json({ error: 'Vui lòng nhập Slack Access Token (xoxb-...).' }, 400);
+      }
       const enc = await encryptJson(merged, secret);
       const nowSec = Math.floor(Date.now() / 1000);
       await env.DB.prepare(

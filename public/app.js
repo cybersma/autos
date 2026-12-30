@@ -788,6 +788,10 @@ function openCredDialog(conn = null) {
 
   document.getElementById('cred-field-url').value = conn?.meta?.host ? `https://${conn.meta.host}` : '';
   document.getElementById('cred-field-token').value = '';
+  document.getElementById('cred-slack-auth-select').value = conn?.kind === 'slack' && conn?.meta?.authType === 'webhook' ? 'webhook' : 'bot_token';
+  document.getElementById('cred-field-slack-token').value = '';
+  document.getElementById('cred-field-slack-signing').value = '';
+  document.getElementById('cred-field-slack-channel').value = conn?.meta?.defaultChannel || '';
   document.getElementById('cred-field-chat').value = conn?.meta?.chatId || '';
   document.getElementById('cred-field-apikey').value = '';
   document.getElementById('cred-field-model').value = conn?.meta?.model || '';
@@ -797,6 +801,8 @@ function openCredDialog(conn = null) {
 
   const keepNote = conn ? '(để trống để giữ nguyên khóa cũ)' : '';
   document.getElementById('cred-token-hint').textContent = conn ? keepNote : '(tùy chọn)';
+  document.getElementById('cred-slack-token-hint').textContent = conn?.meta?.authType === 'bot_token' ? keepNote : '(bắt buộc khi tạo mới)';
+  document.getElementById('cred-slack-signing-hint').textContent = conn?.meta?.hasSigningSecret ? keepNote : '(tùy chọn, dùng xác thực HMAC)';
   document.getElementById('cred-apikey-hint').textContent = conn ? keepNote : '(bắt buộc khi tạo mới)';
   document.getElementById('cred-pem-hint').textContent = conn ? keepNote : '(bắt buộc khi tạo mới)';
 
@@ -809,9 +815,21 @@ function syncCredDialogFields() {
   const kind = document.getElementById('cred-kind-select')?.value || 'teams';
   const isSheets = kind === 'google_sheets';
   const isAi = kind === 'ai_gemini' || kind === 'ai_openai';
-  document.getElementById('cred-wrap-url').hidden = isSheets || kind === 'ai_gemini';
-  document.getElementById('cred-field-url').required = !isSheets && !isAi && !state.editingConnId;
-  document.getElementById('cred-wrap-token').hidden = isSheets || isAi;
+  const isSlack = kind === 'slack';
+  const slackAuth = document.getElementById('cred-slack-auth-select')?.value || 'bot_token';
+  const isSlackBot = isSlack && slackAuth === 'bot_token';
+  const editingConn = state.editingConnId ? state.connections.find(c => c.id === state.editingConnId) : null;
+  const hasExistingSlackBot = Boolean(editingConn && editingConn.kind === 'slack' && editingConn.meta?.authType === 'bot_token' && editingConn.meta?.hasSecret);
+
+  document.getElementById('cred-wrap-slack-auth').hidden = !isSlack;
+  document.getElementById('cred-wrap-slack-token').hidden = !isSlackBot;
+  document.getElementById('cred-wrap-slack-signing').hidden = !isSlackBot;
+  document.getElementById('cred-wrap-slack-channel').hidden = !isSlackBot;
+  document.getElementById('cred-field-slack-token').required = isSlackBot && !hasExistingSlackBot;
+
+  document.getElementById('cred-wrap-url').hidden = isSheets || kind === 'ai_gemini' || isSlackBot;
+  document.getElementById('cred-field-url').required = !isSheets && !isAi && !isSlackBot && !state.editingConnId;
+  document.getElementById('cred-wrap-token').hidden = isSheets || isAi || isSlackBot;
   document.getElementById('cred-wrap-chat').hidden = kind !== 'telegram';
   document.getElementById('cred-wrap-apikey').hidden = !isAi;
   document.getElementById('cred-wrap-model').hidden = !isAi;
@@ -827,7 +845,7 @@ function renderCredentialsTab() {
   const filt = document.getElementById('cred-filter')?.value || 'all';
   const items = state.connections.filter(c => {
     if (filt !== 'all' && c.kind !== filt) return false;
-    if (q && !`${c.name} ${c.kind} ${c.meta?.host || ''} ${c.meta?.clientEmail || ''} ${c.meta?.model || ''}`.toLowerCase().includes(q)) return false;
+    if (q && !`${c.name} ${c.kind} ${c.meta?.host || ''} ${c.meta?.defaultChannel || ''} ${c.meta?.clientEmail || ''} ${c.meta?.model || ''}`.toLowerCase().includes(q)) return false;
     return true;
   });
   if (!items.length) {
@@ -849,6 +867,9 @@ function renderCredentialsTab() {
     title.append(el('span', '', c.name), el('span', 'badge', vis.label));
     if (c.meta?.hasSecret) title.append(el('span', 'badge ok', 'AES-256-GCM'));
     const metaParts = [];
+    if (c.kind === 'slack' && c.meta?.authType === 'bot_token') metaParts.push('Bot Token');
+    if (c.kind === 'slack' && c.meta?.defaultChannel) metaParts.push(`Kênh: ${c.meta.defaultChannel}`);
+    if (c.kind === 'slack' && c.meta?.hasSigningSecret) metaParts.push('Signing Secret');
     if (c.meta?.host) metaParts.push(c.meta.host);
     if (c.meta?.model) metaParts.push(`Model: ${c.meta.model}`);
     if (c.meta?.clientEmail) metaParts.push(c.meta.clientEmail);
@@ -2335,13 +2356,17 @@ function renderInspectorDrawer() {
     const cl = el('label', '', 'Kết nối Chat'); cl.append(connSel);
     const chSel = el('select'); chSel.disabled = !canEdit;
     [['teams', 'Microsoft Teams Card'], ['slack', 'Slack Block Kit'], ['telegram', 'Telegram HTML'], ['discord', 'Discord Embed']].forEach(([v, l]) => chSel.append(new Option(l, v, false, v === (cfg.channel || 'teams'))));
-    chSel.addEventListener('change', () => { cfg.channel = chSel.value; setDirty(true); });
+    chSel.addEventListener('change', () => { cfg.channel = chSel.value; setDirty(true); renderInspectorDrawer(); });
     const chl = el('label', '', 'Định dạng kênh'); chl.append(chSel);
     const sevSel = el('select'); sevSel.disabled = !canEdit;
     [['info', 'Thông tin (Info)'], ['warn', 'Cảnh báo (Warn)'], ['critical', 'Khẩn cấp (Critical)']].forEach(([v, l]) => sevSel.append(new Option(l, v, false, v === (cfg.severity || 'info'))));
     sevSel.addEventListener('change', () => { cfg.severity = sevSel.value; setDirty(true); });
     const sl = el('label', '', 'Mức độ'); sl.append(sevSel);
-    stack.append(cl, chl, sl, mkField('Webhook URL (nếu chưa chọn kết nối)', cfg.url, v => { cfg.url = v; }), mkField('Tiêu đề', cfg.title, v => { cfg.title = v; }), mkField('Nội dung', cfg.message, v => { cfg.message = v; }, { textarea: true }), mkField('Link URL (tùy chọn)', cfg.linkUrl, v => { cfg.linkUrl = v; }));
+    stack.append(cl, chl, sl);
+    if ((cfg.channel || 'teams') === 'slack') {
+      stack.append(mkField('Kênh Slack (Channel ID / #kênh — trống = mặc định của kết nối)', cfg.slackChannel, v => { cfg.slackChannel = v; }));
+    }
+    stack.append(mkField('Webhook URL (bỏ trống nếu dùng Slack Bot Token / kết nối đã lưu)', cfg.url, v => { cfg.url = v; }), mkField('Tiêu đề', cfg.title, v => { cfg.title = v; }), mkField('Nội dung', cfg.message, v => { cfg.message = v; }, { textarea: true }), mkField('Link URL (tùy chọn)', cfg.linkUrl, v => { cfg.linkUrl = v; }));
   } else if (node.type === 'webhook_response') {
     stack.append(
       mkField('HTTP Status Code', cfg.statusCode ?? 200, v => { cfg.statusCode = Number(v || 200); }, { type: 'number' }),
@@ -2795,15 +2820,21 @@ function bindEvents() {
   // Credentials Dialog
   const credDialog = document.getElementById('cred-dialog');
   document.getElementById('cred-kind-select').addEventListener('change', syncCredDialogFields);
+  document.getElementById('cred-slack-auth-select').addEventListener('change', syncCredDialogFields);
   document.getElementById('cred-dialog-close').addEventListener('click', () => credDialog.close());
   document.getElementById('cred-cancel-btn').addEventListener('click', () => credDialog.close());
   document.getElementById('cred-form').addEventListener('submit', async ev => {
     ev.preventDefault();
     const form = ev.currentTarget;
+    const kind = document.getElementById('cred-kind-select').value;
     const payload = {
       name: form.name.value,
-      kind: document.getElementById('cred-kind-select').value,
+      kind,
       url: form.url.value,
+      authType: kind === 'slack' ? document.getElementById('cred-slack-auth-select').value : '',
+      accessToken: form.accessToken.value,
+      signingSecret: form.signingSecret.value,
+      defaultChannel: form.defaultChannel.value,
       bearerToken: form.bearerToken.value,
       chatId: form.chatId.value,
       apiKey: form.apiKey.value,

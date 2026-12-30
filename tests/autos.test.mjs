@@ -1065,3 +1065,130 @@ test('v0.4.0 Overview KPIs, Workspace Variables CRUD + injection, Credentials ed
   }), env);
   assert.equal(delVar.status, 200);
 });
+
+test('Slack Bot Access Token credential, auth.test, chat.postMessage, and signingSecret HMAC fallback', async () => {
+  const db = createMemoryD1();
+  const env = makeEnv(db);
+  await setWorkspaceLifecycle(db, 'ws_mkt', 'resume', 'mkt');
+  const cookie = await adminCookie(env);
+
+  // Rejects bot_token without accessToken
+  const missingTok = await handleRequest(new Request('https://autos-mkt.cybersma.org/api/connections', {
+    method: 'POST', headers: { cookie, 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'Slack Bot Bad', kind: 'slack', authType: 'bot_token' }),
+  }), env);
+  assert.equal(missingTok.status, 400);
+
+  // Creates Slack Bot Token credential without URL
+  const createRes = await handleRequest(new Request('https://autos-mkt.cybersma.org/api/connections', {
+    method: 'POST', headers: { cookie, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      name: 'Slack CyberSMA Bot',
+      kind: 'slack',
+      authType: 'bot_token',
+      accessToken: 'xoxb-test-token-123',
+      signingSecret: 'slack-sign-secret-xyz',
+      defaultChannel: '#it-alerts',
+    }),
+  }), env);
+  assert.equal(createRes.status, 201);
+  const created = await createRes.json();
+  const cid = created.connection.id;
+  assert.equal(created.connection.meta.authType, 'bot_token');
+  assert.equal(created.connection.meta.defaultChannel, '#it-alerts');
+  assert.equal(created.connection.meta.hasSigningSecret, true);
+  assert.equal(created.connection.meta.hasSecret, true);
+  assert.equal(created.connection.accessToken, undefined);
+
+  // PUT with blank secrets preserves accessToken and signingSecret
+  const updRes = await handleRequest(new Request(`https://autos-mkt.cybersma.org/api/connections/${cid}`, {
+    method: 'PUT', headers: { cookie, 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'Slack Bot Prod', authType: 'bot_token', accessToken: '', signingSecret: '', defaultChannel: 'C0123456' }),
+  }), env);
+  assert.equal(updRes.status, 200);
+  const rawConn = db.__tables.get('autos_connections').find(r => r.id === cid);
+  const decConn = await decryptJson(rawConn.config_encrypted, rawConn.config_iv, env.AUTOS_ENCRYPTION_KEY);
+  assert.equal(decConn.accessToken, 'xoxb-test-token-123');
+  assert.equal(decConn.signingSecret, 'slack-sign-secret-xyz');
+  assert.equal(decConn.defaultChannel, 'C0123456');
+
+  // POST /api/connections/:id/test calls real slack.com/api/auth.test
+  const origFetch = globalThis.fetch;
+  let seenAuthHeader = '';
+  let slackOkMode = true;
+  globalThis.fetch = async (url, init) => {
+    assert.equal(String(url), 'https://slack.com/api/auth.test');
+    seenAuthHeader = init?.headers?.authorization || '';
+    if (slackOkMode) {
+      return new Response(JSON.stringify({ ok: true, team: 'CyberSMA HQ', user: 'autos_bot' }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ ok: false, error: 'invalid_auth' }), { status: 200 });
+  };
+  try {
+    const okTest = await handleRequest(new Request(`https://autos-mkt.cybersma.org/api/connections/${cid}/test`, {
+      method: 'POST', headers: { cookie },
+    }), env);
+    assert.equal(okTest.status, 200);
+    const okBody = await okTest.json();
+    assert.equal(okBody.ok, true);
+    assert.equal(okBody.team, 'CyberSMA HQ');
+    assert.equal(okBody.botUser, 'autos_bot');
+    assert.equal(seenAuthHeader, 'Bearer xoxb-test-token-123');
+
+    slackOkMode = false;
+    const failTest = await handleRequest(new Request(`https://autos-mkt.cybersma.org/api/connections/${cid}/test`, {
+      method: 'POST', headers: { cookie },
+    }), env);
+    assert.equal(failTest.status, 400);
+    const failBody = await failTest.json();
+    assert.equal(failBody.ok, false);
+    assert.ok(failBody.error.includes('invalid_auth'));
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
+  // chat_notify uses slack.com/api/chat.postMessage with Bearer token + channel fallback
+  const enc = new TextEncoder();
+  const hKey = await crypto.subtle.importKey('raw', enc.encode('slack-sign-secret-xyz'), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const sigHex = Array.from(new Uint8Array(await crypto.subtle.sign('HMAC', hKey, enc.encode('evt-1'))), b => b.toString(16).padStart(2, '0')).join('');
+
+  let postPayload = null;
+  let postAuth = '';
+  let postOk = true;
+  const mockSlackFetch = async (url, init) => {
+    assert.equal(String(url), 'https://slack.com/api/chat.postMessage');
+    postAuth = init?.headers?.authorization || '';
+    postPayload = JSON.parse(init.body);
+    if (postOk) {
+      return new Response(JSON.stringify({ ok: true, channel: postPayload.channel, ts: '1700000.123' }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ ok: false, error: 'channel_not_found' }), { status: 200 });
+  };
+
+  db.__tables.get('autos_flows').push({ workspace_id: 'ws_mkt', id: 'f-slack', name: 'Slack Bot Flow', run_count: 0 });
+  const runOk = await executeFlow(env, 'ws_mkt', {
+    id: 'f-slack', name: 'Slack Bot Flow',
+    steps: [
+      { type: 'crypto_util', name: 'Verify Slack Sig', operation: 'hmac_verify', connectionId: cid, input: 'evt-1', signature: `sha256=${sigHex}` },
+      { type: 'chat_notify', name: 'Post Slack', connectionId: cid, channel: 'slack', severity: 'critical', title: 'Alert', message: 'Server down' },
+    ],
+  }, {}, { fetchImpl: mockSlackFetch });
+  assert.equal(runOk.ok, true);
+  assert.equal(runOk.stepsLog[0].data.valid, true);
+  assert.equal(postAuth, 'Bearer xoxb-test-token-123');
+  assert.equal(postPayload.channel, 'C0123456');
+  assert.equal(postPayload.blocks[0].type, 'header');
+  assert.equal(runOk.stepsLog[1].data.mode, 'bot_token');
+
+  // Override slackChannel per node & handle Slack HTTP 200 ok:false error
+  postOk = false;
+  const runFail = await executeFlow(env, 'ws_mkt', {
+    id: 'f-slack', name: 'Slack Fail',
+    steps: [
+      { type: 'chat_notify', name: 'Post Slack Bad', connectionId: cid, channel: 'slack', slackChannel: '#missing', title: 'Hi', message: 'Test' },
+    ],
+  }, {}, { fetchImpl: mockSlackFetch });
+  assert.equal(runFail.ok, false);
+  assert.equal(postPayload.channel, '#missing');
+  assert.ok(runFail.errorMessage.includes('channel_not_found'));
+});
