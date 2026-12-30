@@ -357,6 +357,46 @@ function toast(msg) {
   toast.timer = setTimeout(() => { node.hidden = true; }, 3400);
 }
 
+// In-app accessible confirmation dialog (never use window.confirm/alert/prompt)
+function showConfirmDialog({ title = 'Xác nhận thao tác', message = '', confirmLabel = 'Xác nhận', cancelLabel = 'Hủy', danger = true } = {}) {
+  return new Promise(resolve => {
+    const dialog = document.getElementById('confirm-dialog');
+    const titleEl = document.getElementById('confirm-title');
+    const msgEl = document.getElementById('confirm-message');
+    const cancelBtn = document.getElementById('confirm-cancel-btn');
+    const okBtn = document.getElementById('confirm-ok-btn');
+    if (!dialog || !titleEl || !msgEl || !cancelBtn || !okBtn) {
+      resolve(false);
+      return;
+    }
+
+    titleEl.textContent = title;
+    msgEl.textContent = message;
+    cancelBtn.textContent = cancelLabel;
+    okBtn.textContent = confirmLabel;
+    okBtn.className = danger ? 'btn-danger' : 'btn-primary';
+
+    const cleanup = result => {
+      cancelBtn.removeEventListener('click', onCancel);
+      okBtn.removeEventListener('click', onOk);
+      dialog.removeEventListener('cancel', onCancel);
+      if (dialog.open) dialog.close();
+      resolve(result);
+    };
+    const onCancel = ev => {
+      if (ev?.preventDefault) ev.preventDefault();
+      cleanup(false);
+    };
+    const onOk = () => cleanup(true);
+
+    cancelBtn.addEventListener('click', onCancel);
+    okBtn.addEventListener('click', onOk);
+    dialog.addEventListener('cancel', onCancel);
+    dialog.showModal();
+    cancelBtn.focus();
+  });
+}
+
 function formatDate(unixSec) {
   if (!unixSec) return '—';
   return new Date(Number(unixSec) * 1000).toLocaleString('vi-VN');
@@ -2304,7 +2344,14 @@ function bindEvents() {
   });
   document.getElementById('editor-delete-btn').addEventListener('click', async () => {
     if (!state.draftFlow?.id) return;
-    if (!window.confirm(`Xóa quy trình "${state.draftFlow.name}" cùng toàn bộ lịch sử chạy?`)) return;
+    const confirmed = await showConfirmDialog({
+      title: 'Xóa quy trình?',
+      message: `Quy trình "${state.draftFlow.name}" cùng toàn bộ lịch sử chạy sẽ bị xóa vĩnh viễn và không thể khôi phục.`,
+      confirmLabel: 'Xóa quy trình',
+      cancelLabel: 'Hủy',
+      danger: true,
+    });
+    if (!confirmed) return;
     await api(`/api/flows/${encodeURIComponent(state.draftFlow.id)}`, { method: 'DELETE' });
     state.draftFlow = null;
     state.selectedFlowId = null;
