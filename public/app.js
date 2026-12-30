@@ -1267,19 +1267,11 @@ function duplicateNode(nodeId) {
   toast('Đã nhân bản module.');
 }
 
-async function deleteNodeWithConfirm(nodeId) {
+function deleteNode(nodeId) {
   if (!state.draftFlow || !state.me?.canEdit) return;
   const g = ensureGraph(state.draftFlow);
   const node = g.nodes.find(n => n.id === nodeId);
   if (!node) return;
-  const ok = await showConfirmDialog({
-    title: 'Xóa module?',
-    message: `Xóa module "${node.name || node.id}" cùng các dây nối liên quan?`,
-    confirmLabel: 'Xóa module',
-    cancelLabel: 'Hủy',
-    danger: true,
-  });
-  if (!ok) return;
   g.nodes = g.nodes.filter(n => n.id !== node.id);
   g.edges = g.edges.filter(e => e.source !== node.id && e.target !== node.id);
   if (state.selection?.kind === 'node' && state.selection.id === node.id) state.selection = null;
@@ -1328,7 +1320,7 @@ function makeModuleBubble({ id, name, sub, color, iconName, pos, isTrigger = fal
       delBtn.append(makeIcon('trash', 13));
       delBtn.addEventListener('click', ev => {
         ev.stopPropagation();
-        deleteNodeWithConfirm(id);
+        deleteNode(id);
       });
       bar.append(dupBtn, delBtn);
     }
