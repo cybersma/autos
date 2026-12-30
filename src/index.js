@@ -302,9 +302,11 @@ export async function handleRequest(request, env, ctx) {
     if (Number(flow.enabled || 0) !== 1) return json({ error: 'Quy trình đang tạm tắt.' }, 409);
 
     const token = String(request.headers.get('x-autos-token') || url.searchParams.get('token') || '').trim();
-    const providedHash = token ? await sha256Hex(token) : '';
-    if (!flow.webhook_token_hash || !providedHash || !safeEqual(providedHash, flow.webhook_token_hash)) {
-      return json({ error: 'Webhook token không hợp lệ.' }, 401);
+    if (token) {
+      const providedHash = await sha256Hex(token);
+      if (!flow.webhook_token_hash || !safeEqual(providedHash, flow.webhook_token_hash)) {
+        return json({ error: 'Webhook token không hợp lệ.' }, 401);
+      }
     }
 
     const depth = Number(request.headers.get('x-cybersma-autos-depth') || 0);

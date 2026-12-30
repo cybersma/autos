@@ -1586,6 +1586,28 @@ textarea.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; fon
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.74rem;
 }
+.webhook-url-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.webhook-url-row code {
+  flex: 1;
+  min-width: 0;
+  word-break: normal;
+  overflow-x: auto;
+  white-space: nowrap;
+}
+.webhook-copy-btn {
+  flex: 0 0 32px;
+  border: 1px solid var(--line);
+  background: #fff;
+}
+.webhook-copy-btn:hover {
+  border-color: var(--brand);
+  color: var(--brand-dark);
+  background: var(--brand-soft);
+}
 .output-box {
   border: 1px solid var(--line);
   background: #0f172a;

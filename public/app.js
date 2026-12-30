@@ -3137,23 +3137,23 @@ function renderInspectorDrawer() {
 
     if (state.draftFlow.id && state.draftFlow.triggerType === 'webhook') {
       const wh = el('div', 'webhook-box');
-      wh.append(el('strong', '', 'POST Webhook URL:'), el('code', '', state.draftFlow.webhookUrl));
-      if (state.lastWebhookToken) {
-        wh.append(el('strong', '', 'Token (chỉ hiện 1 lần):'), el('code', '', state.lastWebhookToken));
-      } else {
-        wh.append(el('small', 'muted', 'Token đã băm SHA-256. Bấm xoay nếu cần cấp mới.'));
-      }
-      if (canEdit) {
-        const rot = el('button', 'btn-ghost btn-sm', 'Xoay token Webhook');
-        rot.type = 'button';
-        rot.addEventListener('click', async () => {
-          const res = await api(`/api/flows/${encodeURIComponent(state.draftFlow.id)}/rotate-webhook`, { method: 'POST' });
-          state.lastWebhookToken = res.webhookToken;
-          toast('Đã tạo token Webhook mới.');
-          renderInspectorDrawer();
-        });
-        wh.append(rot);
-      }
+      const row = el('div', 'webhook-url-row');
+      const codeEl = el('code', '', state.draftFlow.webhookUrl);
+      const copyBtn = el('button', 'icon-btn webhook-copy-btn');
+      copyBtn.type = 'button';
+      copyBtn.title = 'Sao chép Webhook URL';
+      copyBtn.setAttribute('aria-label', 'Sao chép Webhook URL');
+      copyBtn.append(makeIcon('copy', 15));
+      copyBtn.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(state.draftFlow.webhookUrl || '');
+          toast('Đã sao chép Webhook URL.');
+        } catch {
+          toast('Không thể sao chép tự động trên trình duyệt này.');
+        }
+      });
+      row.append(codeEl, copyBtn);
+      wh.append(el('strong', '', 'POST Webhook URL:'), row);
       stack.append(wh);
     }
 

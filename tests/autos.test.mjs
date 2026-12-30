@@ -419,7 +419,14 @@ test('Autos enforces 20 active flows cap, 1000 runs/day cap, webhook auth, encry
   }), env);
   assert.equal(flow21.status, 409);
 
-  // Webhook rejects bad token, accepts valid token
+  // Webhook allows direct POST via opaque ID, rejects wrong token if supplied, accepts valid token
+  const directWh = await handleRequest(new Request(`https://autos-mkt.cybersma.org/wh/${firstFlow.id}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ hello: 'direct' }),
+  }), env);
+  assert.equal(directWh.status, 200);
+
   const badWh = await handleRequest(new Request(`https://autos-mkt.cybersma.org/wh/${firstFlow.id}`, {
     method: 'POST',
     headers: { 'x-autos-token': 'wrong', 'content-type': 'application/json' },
