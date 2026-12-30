@@ -2557,6 +2557,113 @@ function buildConnectionPicker({ label, kind, filterFn, placeholder, value, canE
   return wrap;
 }
 
+function getPathVal(obj, path) {
+  const parts = String(path || '').replace(/^\{\{\s*|\s*\}\}$/g, '').trim().split('.').filter(Boolean);
+  let cur = obj;
+  for (const p of parts) {
+    if (cur === null || cur === undefined) return undefined;
+    cur = cur[p];
+  }
+  return cur;
+}
+
+function evalPreviewRule(rule, context) {
+  const field = String(rule?.field || '').trim();
+  const op = String(rule?.operator || 'equals').toLowerCase();
+  const expected = rule?.value ?? '';
+  const actual = getPathVal(context, field);
+  let passed = false;
+  if (op === 'exists') passed = actual !== undefined && actual !== null && String(actual).trim() !== '';
+  else if (op === 'not_exists') passed = actual === undefined || actual === null || String(actual).trim() === '';
+  else if (actual !== undefined && actual !== null) {
+    const aStr = String(actual).trim().toLowerCase();
+    const eStr = String(expected).trim().toLowerCase();
+    if (op === 'equals') passed = aStr === eStr;
+    else if (op === 'not_equals') passed = aStr !== eStr;
+    else if (op === 'contains') passed = aStr.includes(eStr);
+    else if (op === 'not_contains') passed = !aStr.includes(eStr);
+    else if (op === 'gt') passed = Number(actual) > Number(expected);
+    else if (op === 'gte') passed = Number(actual) >= Number(expected);
+    else if (op === 'lt') passed = Number(actual) < Number(expected);
+    else if (op === 'lte') passed = Number(actual) <= Number(expected);
+    else if (op === 'in') {
+      const list = eStr.split(',').map(v => v.trim()).filter(Boolean);
+      passed = list.includes(aStr);
+    }
+  }
+  return { field, operator: op, expected: (op === 'exists' || op === 'not_exists') ? null : expected, actual: actual === undefined ? null : actual, passed };
+}
+
+function buildEdgePreviewContext(graph, edge) {
+  const trig = getSamplePayloadForFlow(state.draftFlow);
+  const vars = {};
+  (state.variables || []).forEach(v => { vars[v.key] = v.value; });
+  const nodesMap = {};
+  const up = getUpstreamInfo(graph, edge.id, 'edge');
+  up.nodes.forEach(n => {
+    const runRes = getNodeRunResult(n.id);
+    const data = (runRes && runRes.data && typeof runRes.data === 'object') ? runRes.data : inferNodeOutputSchema(n);
+    nodesMap[n.id] = { status: runRes?.status || 'schema', data };
+  });
+  return {
+    flow: { name: state.draftFlow?.name || '' },
+    trigger: trig,
+    nodes: nodesMap,
+    vars,
+  };
+}
+
+function evaluateEdgeFilterPreview(graph, edge) {
+  const ctx = buildEdgePreviewContext(graph, edge);
+  const sourceOutput = edge.source === 'trigger'
+    ? ctx.trigger
+    : (ctx.nodes[edge.source]?.data ?? null);
+  const mode = edge.isFallback ? 'fallback' : (edge.isErrorRoute ? 'error_route' : 'filter');
+
+  if (edge.disabled) {
+    return {
+      status: 'skipped',
+      durationMs: 0,
+      message: 'Dây nối đang tạm tắt (Disable).',
+      data: { passed: false, reason: 'disabled', mode, source: edge.source, target: edge.target, sourceOutput },
+    };
+  }
+
+  let rawGroups = [];
+  if (Array.isArray(edge.filter?.groups)) {
+    rawGroups = edge.filter.groups
+      .map(grp => (Array.isArray(grp) ? grp.filter(r => r && String(r.field || '').trim()) : []))
+      .filter(grp => grp.length > 0);
+  } else if (String(edge.filter?.field || '').trim()) {
+    rawGroups = [[edge.filter]];
+  }
+
+  if (rawGroups.length === 0) {
+    return {
+      status: 'success',
+      durationMs: 0,
+      message: mode === 'fallback'
+        ? 'Nhánh dự phòng (Fallback) — chạy khi các nhánh khác không khớp.'
+        : mode === 'error_route'
+          ? 'Nhánh xử lý lỗi (Error Route) — chạy khi module trước gặp lỗi.'
+          : 'Không có điều kiện lọc — mọi dữ liệu đều đi qua.',
+      data: { passed: true, mode, source: edge.source, target: edge.target, groups: [], sourceOutput },
+    };
+  }
+
+  const groupResults = rawGroups.map((grp, idx) => {
+    const rules = grp.map(r => evalPreviewRule(r, ctx));
+    return { group: idx + 1, logic: 'AND', passed: rules.every(r => r.passed), rules };
+  });
+  const passed = groupResults.some(g => g.passed);
+  return {
+    status: passed ? 'success' : 'skipped',
+    durationMs: 0,
+    message: passed ? 'Điều kiện khớp — dữ liệu được chuyển tiếp.' : 'Điều kiện không khớp — nhánh này sẽ bị bỏ qua.',
+    data: { passed, mode, source: edge.source, target: edge.target, groups: groupResults, sourceOutput },
+  };
+}
+
 function renderInspectorDrawer() {
   const drawer = document.getElementById('inspector-drawer');
   const body = document.getElementById('inspector-body');
@@ -2572,7 +2679,7 @@ function renderInspectorDrawer() {
   drawer.hidden = false;
   const isSplit = state.selection.kind === 'node' || state.selection.kind === 'edge';
   drawer.classList.toggle('is-split', isSplit);
-  drawer.classList.toggle('is-triple', state.selection.kind === 'node');
+  drawer.classList.toggle('is-triple', isSplit);
 
   const canEdit = Boolean(state.me?.canEdit);
   const g = ensureGraph(state.draftFlow);
@@ -2702,16 +2809,25 @@ function renderInspectorDrawer() {
 
     stack.append(mkField('Nhãn hiển thị', edge.label, v => { edge.label = v; renderEdgesOnly(); }, { placeholder: 'Vd: Khẩn cấp' }));
 
+    let currentOutputPane = buildOutputPane(null, evaluateEdgeFilterPreview(g, edge));
+    const refreshEdgeOutput = () => {
+      const nextPane = buildOutputPane(null, evaluateEdgeFilterPreview(g, edge));
+      if (currentOutputPane && currentOutputPane.parentNode) {
+        currentOutputPane.replaceWith(nextPane);
+      }
+      currentOutputPane = nextPane;
+    };
+
     const disChk = el('input'); disChk.type = 'checkbox'; disChk.checked = Boolean(edge.disabled); disChk.disabled = !canEdit;
-    disChk.addEventListener('change', () => { edge.disabled = disChk.checked; setDirty(true); renderEdgesOnly(); });
+    disChk.addEventListener('change', () => { edge.disabled = disChk.checked; setDirty(true); renderEdgesOnly(); refreshEdgeOutput(); });
     const disLbl = el('label', 'check-row'); disLbl.append(disChk, el('span', '', 'Tạm tắt dây nối này (Disable)'));
 
     const fbChk = el('input'); fbChk.type = 'checkbox'; fbChk.checked = Boolean(edge.isFallback); fbChk.disabled = !canEdit;
-    fbChk.addEventListener('change', () => { edge.isFallback = fbChk.checked; if (edge.isFallback) edge.isErrorRoute = false; setDirty(true); renderEdgesOnly(); });
+    const errChk = el('input'); errChk.type = 'checkbox'; errChk.checked = Boolean(edge.isErrorRoute); errChk.disabled = !canEdit;
+    fbChk.addEventListener('change', () => { edge.isFallback = fbChk.checked; if (edge.isFallback) { edge.isErrorRoute = false; errChk.checked = false; } setDirty(true); renderEdgesOnly(); refreshEdgeOutput(); });
     const fbLbl = el('label', 'check-row'); fbLbl.append(fbChk, el('span', '', 'Nhánh dự phòng (Fallback của Router)'));
 
-    const errChk = el('input'); errChk.type = 'checkbox'; errChk.checked = Boolean(edge.isErrorRoute); errChk.disabled = !canEdit;
-    errChk.addEventListener('change', () => { edge.isErrorRoute = errChk.checked; if (edge.isErrorRoute) edge.isFallback = false; setDirty(true); renderEdgesOnly(); });
+    errChk.addEventListener('change', () => { edge.isErrorRoute = errChk.checked; if (edge.isErrorRoute) { edge.isFallback = false; fbChk.checked = false; } setDirty(true); renderEdgesOnly(); refreshEdgeOutput(); });
     const errLbl = el('label', 'check-row'); errLbl.append(errChk, el('span', '', 'Nhánh xử lý lỗi (Error Route)'));
     stack.append(disLbl, fbLbl, errLbl);
 
@@ -2746,6 +2862,7 @@ function renderInspectorDrawer() {
       edge.filter = clean.length ? { groups: clean } : null;
       setDirty(true);
       renderEdgesOnly();
+      refreshEdgeOutput();
     };
     const renderFilterBuilder = () => {
       const children = [el('strong', 'filter-title', 'Điều kiện lọc (AND trong nhóm · OR giữa các nhóm)')];
@@ -2838,20 +2955,9 @@ function renderInspectorDrawer() {
     };
     renderFilterBuilder();
     stack.append(filterHost);
-    if (canEdit) {
-      const del = el('button', 'btn-danger btn-sm', 'Xóa dây nối'); del.type = 'button';
-      del.addEventListener('click', () => {
-        g.edges = g.edges.filter(e => e.id !== edge.id);
-        state.selection = null;
-        setDirty(true);
-        renderEditorCanvas();
-        renderInspectorDrawer();
-      });
-      stack.append(del);
-    }
     const rightPane = el('div', 'config-pane');
     rightPane.append(stack);
-    body.replaceChildren(buildInputTreePane(g, edge.id, 'edge'), rightPane);
+    body.replaceChildren(buildInputTreePane(g, edge.id, 'edge'), rightPane, currentOutputPane);
     return;
   }
 
