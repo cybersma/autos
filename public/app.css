@@ -371,6 +371,10 @@ button, input, select, textarea { font-family: inherit; }
   overflow: auto;
   position: relative;
 }
+.editor-viewport.is-panning {
+  cursor: grabbing;
+  user-select: none;
+}
 .editor-stage {
   position: relative;
   width: 2600px;
@@ -609,6 +613,7 @@ button, input, select, textarea { font-family: inherit; }
 .canvas-edge-path:hover, .canvas-edge-path.is-selected { stroke: var(--brand); stroke-width: 4.5; }
 .canvas-edge-path.is-fallback { stroke: #16a34a; stroke-dasharray: 8 5; }
 .canvas-edge-path.is-error { stroke: var(--err); stroke-dasharray: 5 5; }
+.canvas-edge-path.is-disabled { stroke: #94a3b8; stroke-dasharray: 4 6; opacity: 0.45; }
 .canvas-edge-pills { position: absolute; inset: 0; pointer-events: none; }
 .edge-pill-group {
   position: absolute;
@@ -637,6 +642,8 @@ button, input, select, textarea { font-family: inherit; }
 .edge-pill.has-filter { border-color: var(--brand); color: var(--brand-dark); background: #fff7ef; }
 .edge-pill.is-fallback { border-color: #86efac; color: var(--ok); background: #f0fdf4; }
 .edge-pill.is-error { border-color: #fca5a5; color: var(--err); background: #fef2f2; }
+.edge-pill.is-disabled { border-color: #cbd5e1; color: #64748b; background: #f1f5f9; border-style: dashed; }
+.edge-toggle-btn,
 .edge-del-btn {
   width: 20px;
   height: 20px;
@@ -652,11 +659,74 @@ button, input, select, textarea { font-family: inherit; }
   opacity: 0;
   transition: opacity 0.12s ease, background 0.12s ease;
 }
+.edge-toggle-btn { border-color: #cbd5e1; color: #475467; }
+.edge-toggle-btn.is-disabled { opacity: 1; border-color: #86efac; color: var(--ok); background: #f0fdf4; }
+.edge-pill-group:hover .edge-toggle-btn,
+.edge-pill-group.is-selected .edge-toggle-btn,
+.edge-toggle-btn:focus-visible,
 .edge-pill-group:hover .edge-del-btn,
 .edge-pill-group.is-selected .edge-del-btn,
 .edge-del-btn:focus-visible { opacity: 1; }
+.edge-toggle-btn:hover { background: #f1f5f9; border-color: #94a3b8; color: var(--ink); }
 .edge-del-btn:hover { background: #fef2f2; border-color: var(--err); }
-.edge-del-btn svg { width: 11px; height: 11px; }
+.edge-toggle-btn svg, .edge-del-btn svg { width: 11px; height: 11px; }
+
+/* Make.com-style OR-of-AND edge filter builder */
+.filter-builder { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
+.filter-title { font-size: 0.78rem; font-weight: 700; color: var(--ink); }
+.filter-group-card {
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--brand);
+  border-radius: 10px;
+  background: #fafbfe;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.filter-rule-row { display: flex; align-items: flex-start; gap: 6px; }
+.filter-rule-inputs { flex: 1; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.filter-rm-btn { width: 26px; height: 26px; flex: 0 0 26px; margin-top: 4px; }
+.filter-and-tag {
+  font-size: 0.65rem;
+  font-weight: 700;
+  color: var(--brand-dark);
+  letter-spacing: 0.05em;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--brand-soft);
+  align-self: flex-start;
+}
+.filter-or-sep {
+  text-align: center;
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: #64748b;
+  letter-spacing: 0.08em;
+  position: relative;
+}
+.filter-or-sep::before, .filter-or-sep::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  width: 38%;
+  height: 1px;
+  background: var(--line);
+}
+.filter-or-sep::before { left: 0; }
+.filter-or-sep::after { right: 0; }
+.filter-link-btn {
+  border: 0;
+  background: transparent;
+  color: var(--brand-dark);
+  font-size: 0.76rem;
+  font-weight: 700;
+  padding: 2px 0;
+  cursor: pointer;
+  align-self: flex-start;
+}
+.filter-link-btn:hover { text-decoration: underline; }
+.filter-actions-bar { display: flex; gap: 8px; }
 
 .canvas-nodes { position: absolute; inset: 0; }
 .node-wrap {

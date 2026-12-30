@@ -63,6 +63,31 @@ export function getLimits(env = {}) {
   };
 }
 
+function normalizeEdgeFilter(rawFilter) {
+  if (!rawFilter || typeof rawFilter !== 'object') return null;
+  if (Array.isArray(rawFilter.groups)) {
+    const groups = rawFilter.groups
+      .filter(g => Array.isArray(g))
+      .map(g => g
+        .filter(r => r && typeof r === 'object' && String(r.field || '').trim())
+        .map(r => ({
+          field: String(r.field).trim(),
+          operator: String(r.operator || 'equals').toLowerCase(),
+          value: r.value ?? '',
+        })))
+      .filter(g => g.length > 0);
+    return groups.length > 0 ? { groups } : null;
+  }
+  if (String(rawFilter.field || '').trim()) {
+    return {
+      field: String(rawFilter.field).trim(),
+      operator: String(rawFilter.operator || 'equals').toLowerCase(),
+      value: rawFilter.value ?? '',
+    };
+  }
+  return null;
+}
+
 export function normalizeFlowGraph(rawInput) {
   let parsed = rawInput;
   if (typeof rawInput === 'string') {
@@ -100,13 +125,8 @@ export function normalizeFlowGraph(rawInput) {
         label: String(e.label || '').slice(0, 80),
         isFallback: Boolean(e.isFallback),
         isErrorRoute: Boolean(e.isErrorRoute),
-        filter: e.filter && typeof e.filter === 'object' && e.filter.field
-          ? {
-            field: String(e.filter.field).trim(),
-            operator: String(e.filter.operator || 'equals').toLowerCase(),
-            value: e.filter.value ?? '',
-          }
-          : null,
+        disabled: Boolean(e.disabled),
+        filter: normalizeEdgeFilter(e.filter),
       }));
     return { version: 2, triggerUi, nodes, edges };
   }
@@ -134,6 +154,7 @@ export function normalizeFlowGraph(rawInput) {
       label: '',
       isFallback: false,
       isErrorRoute: false,
+      disabled: false,
       filter: null,
     });
   }
@@ -224,11 +245,11 @@ export function renderTemplate(input, context) {
   return input;
 }
 
-export function evaluateFilter(filter, context) {
-  if (!filter || !filter.field) return true;
-  const actual = getPathValue(context, filter.field);
-  const op = String(filter.operator || 'equals').toLowerCase();
-  const expectedRaw = filter.value;
+function evaluateSingleRule(rule, context) {
+  if (!rule || !rule.field) return true;
+  const actual = getPathValue(context, rule.field);
+  const op = String(rule.operator || 'equals').toLowerCase();
+  const expectedRaw = rule.value;
   if (op === 'exists') {
     return actual !== undefined && actual !== null && String(actual).trim() !== '';
   }
@@ -243,7 +264,9 @@ export function evaluateFilter(filter, context) {
   if (op === 'contains') return actualStr.includes(expectedStr);
   if (op === 'not_contains') return !actualStr.includes(expectedStr);
   if (op === 'gt') return Number(actual) > Number(expectedRaw);
+  if (op === 'gte') return Number(actual) >= Number(expectedRaw);
   if (op === 'lt') return Number(actual) < Number(expectedRaw);
+  if (op === 'lte') return Number(actual) <= Number(expectedRaw);
   if (op === 'in') {
     const list = Array.isArray(expectedRaw)
       ? expectedRaw.map(v => String(v).trim().toLowerCase())
@@ -251,6 +274,19 @@ export function evaluateFilter(filter, context) {
     return list.includes(actualStr);
   }
   return false;
+}
+
+export function evaluateFilter(filter, context) {
+  if (!filter || typeof filter !== 'object') return true;
+  if (Array.isArray(filter.groups)) {
+    const activeGroups = filter.groups
+      .filter(g => Array.isArray(g))
+      .map(g => g.filter(r => r && String(r.field || '').trim()))
+      .filter(g => g.length > 0);
+    if (!activeGroups.length) return true;
+    return activeGroups.some(group => group.every(rule => evaluateSingleRule(rule, context)));
+  }
+  return evaluateSingleRule(filter, context);
 }
 
 function platformFetcher(env, fetchImpl = fetch) {
@@ -828,7 +864,7 @@ export async function executeFlow(env, workspaceId, flow, triggerPayload = {}, o
   }
 
   async function traverseEdges(sourceId, { stopAtAggregator = false, iterCollector = null } = {}) {
-    const edges = (outEdges.get(sourceId) || []).filter(e => !e.isErrorRoute);
+    const edges = (outEdges.get(sourceId) || []).filter(e => !e.isErrorRoute && !e.disabled);
     if (!edges.length) return;
     const sourceNode = nodeMap.get(sourceId);
     const isRouter = sourceNode?.type === 'router';
@@ -918,7 +954,7 @@ export async function executeFlow(env, workspaceId, flow, triggerPayload = {}, o
       await traverseEdges(node.id, { stopAtAggregator, iterCollector });
     } catch (err) {
       const msg = String(err?.message || 'Lỗi thực thi node.').slice(0, 500);
-      const errEdges = (outEdges.get(node.id) || []).filter(e => e.isErrorRoute);
+      const errEdges = (outEdges.get(node.id) || []).filter(e => e.isErrorRoute && !e.disabled);
       pushLog(node, 'failed', Math.max(0, Date.now() - stepStart), msg, { error: msg });
       if (errEdges.length > 0) {
         const prevErr = context.error;

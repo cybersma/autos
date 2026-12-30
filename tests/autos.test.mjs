@@ -1250,3 +1250,85 @@ test('Slack Bot Access Token credential, auth.test, chat.postMessage, and signin
   assert.equal(postPayload.channel, '#missing');
   assert.ok(runFail.errorMessage.includes('channel_not_found'));
 });
+
+test('Make-style OR-of-AND edge filters (gte/lte/contains/exists/not_exists) and disabled edges', async () => {
+  const db = createMemoryD1();
+  const env = makeEnv(db);
+  await setWorkspaceLifecycle(db, 'ws_mkt', 'resume', 'mkt');
+  db.__tables.get('autos_flows').push({ workspace_id: 'ws_mkt', id: 'f-flt', name: 'Filter Groups Flow', run_count: 0 });
+
+  const flow = {
+    id: 'f-flt',
+    name: 'Filter Groups Flow',
+    graph: {
+      version: 2,
+      nodes: [
+        { id: 'n1', type: 'transform', name: 'Match OR/AND', config: { output: { hit: true } } },
+        { id: 'n2', type: 'transform', name: 'Disabled Target', config: { output: { hit: 'should-not-run' } } },
+      ],
+      edges: [
+        {
+          id: 'e1',
+          source: 'trigger',
+          target: 'n1',
+          filter: {
+            groups: [
+              // Group 1 (AND): score >= 80 AND title contains "vip"
+              [
+                { field: 'trigger.score', operator: 'gte', value: '80' },
+                { field: 'trigger.title', operator: 'contains', value: 'vip' },
+              ],
+              // Group 2 (OR fallback AND): retry <= 2 AND email exists AND deletedAt not_exists
+              [
+                { field: 'trigger.retry', operator: 'lte', value: '2' },
+                { field: 'trigger.email', operator: 'exists', value: '' },
+                { field: 'trigger.deletedAt', operator: 'not_exists', value: '' },
+              ],
+            ],
+          },
+        },
+        {
+          id: 'e2',
+          source: 'trigger',
+          target: 'n2',
+          disabled: true,
+        },
+      ],
+    },
+  };
+
+  // Matches Group 1; disabled edge e2 must NOT run
+  const r1 = await executeFlow(env, 'ws_mkt', flow, { score: 80, title: 'Khách VIP' });
+  assert.equal(r1.ok, true);
+  assert.equal(r1.stepsLog.some(s => s.nodeId === 'n1'), true);
+  assert.equal(r1.stepsLog.some(s => s.nodeId === 'n2'), false);
+
+  // Fails Group 1, matches Group 2
+  const r2 = await executeFlow(env, 'ws_mkt', flow, { score: 10, title: 'normal', retry: 2, email: 'a@cybersma.org' });
+  assert.equal(r2.ok, true);
+  assert.equal(r2.stepsLog.some(s => s.nodeId === 'n1'), true);
+
+  // Fails both groups (deletedAt exists)
+  const r3 = await executeFlow(env, 'ws_mkt', flow, { score: 10, title: 'normal', retry: 1, email: 'a@cybersma.org', deletedAt: '2026-01-01' });
+  assert.equal(r3.status, 'skipped');
+  assert.equal(r3.stepsLog.some(s => s.nodeId === 'n1'), false);
+
+  // Disabled error route must not trigger
+  const errDisabled = await executeFlow(env, 'ws_mkt', {
+    id: 'f-flt',
+    name: 'Disabled Error Edge',
+    graph: {
+      version: 2,
+      nodes: [
+        { id: 'bad', type: 'http_request', name: 'Bad', config: { url: 'https://127.0.0.1/boom' } },
+        { id: 'err', type: 'transform', name: 'Err', config: { output: { ok: true } } },
+      ],
+      edges: [
+        { id: 'e1', source: 'trigger', target: 'bad' },
+        { id: 'e2', source: 'bad', target: 'err', isErrorRoute: true, disabled: true },
+      ],
+    },
+  }, {});
+  assert.equal(errDisabled.ok, false);
+  assert.equal(errDisabled.stepsLog.some(s => s.nodeId === 'err'), false);
+});

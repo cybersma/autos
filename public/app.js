@@ -22,6 +22,7 @@ const ICON_PATHS = {
   trash: ['M3 6h18', 'M8 6V4h8v2', 'M19 6l-1 14H6L5 6'],
   copy: ['M9 9h10v10H9z', 'M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1'],
   play: ['M6 4l14 8-14 8V4z'],
+  pause: ['M6 4h4v16H6z', 'M14 4h4v16h-4z'],
   save: ['M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z', 'M17 21v-8H7v8', 'M7 3v5h8'],
   plus: ['M12 5v14', 'M5 12h14'],
   minus: ['M5 12h14'],
@@ -1172,6 +1173,18 @@ function getNodeRunResult(nodeId) {
   return matches.length ? matches[matches.length - 1] : null;
 }
 
+function edgeFilterCount(filter) {
+  if (!filter || typeof filter !== 'object') return 0;
+  if (Array.isArray(filter.groups)) {
+    return filter.groups.reduce((sum, g) => sum + (Array.isArray(g) ? g.filter(r => r && String(r.field || '').trim()).length : 0), 0);
+  }
+  return String(filter.field || '').trim() ? 1 : 0;
+}
+
+function edgeHasFilter(filter) {
+  return edgeFilterCount(filter) > 0;
+}
+
 function renderEdgesOnly() {
   const edgesSvg = document.getElementById('canvas-edges');
   const pillsWrap = document.getElementById('canvas-edge-pills');
@@ -1193,7 +1206,8 @@ function renderEdgesOnly() {
     const dx = Math.max(60, Math.abs(x2 - x1) * 0.45);
     const d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
     const isSel = state.selection?.kind === 'edge' && state.selection.id === edge.id;
-    const cls = `canvas-edge-path${isSel ? ' is-selected' : ''}${edge.isFallback ? ' is-fallback' : ''}${edge.isErrorRoute ? ' is-error' : ''}`;
+    const hasFilter = edgeHasFilter(edge.filter);
+    const cls = `canvas-edge-path${isSel ? ' is-selected' : ''}${edge.disabled ? ' is-disabled' : ''}${edge.isFallback ? ' is-fallback' : ''}${edge.isErrorRoute ? ' is-error' : ''}`;
     const path = svgEl('path', { d, class: cls });
     path.addEventListener('click', ev => {
       ev.stopPropagation();
@@ -1209,11 +1223,12 @@ function renderEdgesOnly() {
     group.style.left = `${mx}px`;
     group.style.top = `${my}px`;
 
-    const pill = el('button', `edge-pill${isSel ? ' is-selected' : ''}${edge.filter?.field ? ' has-filter' : ''}${edge.isFallback ? ' is-fallback' : ''}${edge.isErrorRoute ? ' is-error' : ''}`);
+    const pill = el('button', `edge-pill${isSel ? ' is-selected' : ''}${edge.disabled ? ' is-disabled' : ''}${hasFilter ? ' has-filter' : ''}${edge.isFallback ? ' is-fallback' : ''}${edge.isErrorRoute ? ' is-error' : ''}`);
     pill.type = 'button';
-    if (edge.isErrorRoute) pill.textContent = '⚠ Khi lỗi';
+    if (edge.disabled) pill.textContent = '⏸ Tạm tắt';
+    else if (edge.isErrorRoute) pill.textContent = '⚠ Khi lỗi';
     else if (edge.isFallback) pill.textContent = '↪ Fallback';
-    else if (edge.filter?.field) pill.textContent = `⧩ ${edge.label || edge.filter.field}`;
+    else if (hasFilter) pill.textContent = `⧩ ${edge.label || `${edgeFilterCount(edge.filter)} điều kiện`}`;
     else if (edge.label) pill.textContent = edge.label;
     else pill.append(makeIcon('filter', 11));
 
@@ -1226,6 +1241,21 @@ function renderEdgesOnly() {
     group.append(pill);
 
     if (state.me?.canEdit) {
+      const toggleEdgeBtn = el('button', `edge-toggle-btn${edge.disabled ? ' is-disabled' : ''}`);
+      toggleEdgeBtn.type = 'button';
+      toggleEdgeBtn.title = edge.disabled ? 'Bật lại dây nối' : 'Tạm tắt dây nối';
+      toggleEdgeBtn.setAttribute('aria-label', toggleEdgeBtn.title);
+      toggleEdgeBtn.append(makeIcon(edge.disabled ? 'play' : 'pause', 10));
+      toggleEdgeBtn.addEventListener('click', ev => {
+        ev.stopPropagation();
+        edge.disabled = !edge.disabled;
+        setDirty(true);
+        renderEdgesOnly();
+        renderInspectorDrawer();
+        toast(edge.disabled ? 'Đã tạm tắt dây nối.' : 'Đã bật lại dây nối.');
+      });
+      group.append(toggleEdgeBtn);
+
       const delEdgeBtn = el('button', 'edge-del-btn');
       delEdgeBtn.type = 'button';
       delEdgeBtn.title = 'Xóa dây nối';
@@ -2671,6 +2701,11 @@ function renderInspectorDrawer() {
     subEl.textContent = `${edge.source} → ${edge.target}`;
 
     stack.append(mkField('Nhãn hiển thị', edge.label, v => { edge.label = v; renderEdgesOnly(); }, { placeholder: 'Vd: Khẩn cấp' }));
+
+    const disChk = el('input'); disChk.type = 'checkbox'; disChk.checked = Boolean(edge.disabled); disChk.disabled = !canEdit;
+    disChk.addEventListener('change', () => { edge.disabled = disChk.checked; setDirty(true); renderEdgesOnly(); });
+    const disLbl = el('label', 'check-row'); disLbl.append(disChk, el('span', '', 'Tạm tắt dây nối này (Disable)'));
+
     const fbChk = el('input'); fbChk.type = 'checkbox'; fbChk.checked = Boolean(edge.isFallback); fbChk.disabled = !canEdit;
     fbChk.addEventListener('change', () => { edge.isFallback = fbChk.checked; if (edge.isFallback) edge.isErrorRoute = false; setDirty(true); renderEdgesOnly(); });
     const fbLbl = el('label', 'check-row'); fbLbl.append(fbChk, el('span', '', 'Nhánh dự phòng (Fallback của Router)'));
@@ -2678,21 +2713,131 @@ function renderInspectorDrawer() {
     const errChk = el('input'); errChk.type = 'checkbox'; errChk.checked = Boolean(edge.isErrorRoute); errChk.disabled = !canEdit;
     errChk.addEventListener('change', () => { edge.isErrorRoute = errChk.checked; if (edge.isErrorRoute) edge.isFallback = false; setDirty(true); renderEdgesOnly(); });
     const errLbl = el('label', 'check-row'); errLbl.append(errChk, el('span', '', 'Nhánh xử lý lỗi (Error Route)'));
-    stack.append(fbLbl, errLbl);
+    stack.append(disLbl, fbLbl, errLbl);
 
-    const f = edge.filter || { field: '', operator: 'equals', value: '' };
-    const syncFilter = () => { edge.filter = f.field.trim() ? { ...f } : null; renderEdgesOnly(); };
-    const fieldInp = mkField('Trường điều kiện (kéo từ INPUT thả vào)', f.field, v => {
-      const clean = v.replace(/^\{\{\s*|\s*\}\}$/g, '');
-      f.field = clean;
-      syncFilter();
-    });
-    stack.append(fieldInp);
-    const opSel = el('select'); opSel.disabled = !canEdit;
-    [['equals', 'Bằng (=)'], ['not_equals', 'Khác (!=)'], ['contains', 'Chứa'], ['not_contains', 'Không chứa'], ['in', 'Thuộc danh sách (phẩy)'], ['gt', 'Lớn hơn'], ['lt', 'Nhỏ hơn'], ['exists', 'Có tồn tại'], ['not_exists', 'Không tồn tại']].forEach(([v, l]) => opSel.append(new Option(l, v, false, v === f.operator)));
-    opSel.addEventListener('change', () => { f.operator = opSel.value; setDirty(true); syncFilter(); });
-    const opL = el('label', '', 'Toán tử'); opL.append(opSel);
-    stack.append(opL, mkField('Giá trị so sánh', f.value, v => { f.value = v; syncFilter(); }, { placeholder: 'urgent,high' }));
+    // Make.com-style OR-of-AND Filter Builder
+    const FILTER_OPS = [
+      ['equals', 'Bằng (=)'],
+      ['not_equals', 'Khác (!=)'],
+      ['contains', 'Chứa (contains)'],
+      ['not_contains', 'Không chứa'],
+      ['in', 'Thuộc danh sách (phẩy)'],
+      ['gt', 'Lớn hơn (>)'],
+      ['gte', 'Lớn hơn hoặc bằng (>=)'],
+      ['lt', 'Nhỏ hơn (<)'],
+      ['lte', 'Nhỏ hơn hoặc bằng (<=)'],
+      ['exists', 'Có tồn tại (exists)'],
+      ['not_exists', 'Không tồn tại (not exists)'],
+    ];
+    let groups;
+    if (Array.isArray(edge.filter?.groups) && edge.filter.groups.length > 0) {
+      groups = edge.filter.groups.map(grp => grp.map(r => ({ field: String(r.field || ''), operator: String(r.operator || 'equals'), value: r.value ?? '' })));
+    } else if (edge.filter?.field) {
+      groups = [[{ field: String(edge.filter.field), operator: String(edge.filter.operator || 'equals'), value: edge.filter.value ?? '' }]];
+    } else {
+      groups = [[{ field: '', operator: 'equals', value: '' }]];
+    }
+
+    const filterHost = el('div', 'filter-builder');
+    const syncGroups = () => {
+      const clean = groups
+        .map(grp => grp.filter(r => String(r.field || '').trim()).map(r => ({ field: String(r.field).trim(), operator: r.operator || 'equals', value: r.value ?? '' })))
+        .filter(grp => grp.length > 0);
+      edge.filter = clean.length ? { groups: clean } : null;
+      setDirty(true);
+      renderEdgesOnly();
+    };
+    const renderFilterBuilder = () => {
+      const children = [el('strong', 'filter-title', 'Điều kiện lọc (AND trong nhóm · OR giữa các nhóm)')];
+      groups.forEach((grp, gIdx) => {
+        if (gIdx > 0) children.push(el('div', 'filter-or-sep', 'OR'));
+        const card = el('div', 'filter-group-card');
+        grp.forEach((rule, rIdx) => {
+          if (rIdx > 0) card.append(el('div', 'filter-and-tag', 'AND'));
+          const row = el('div', 'filter-rule-row');
+          const inputsWrap = el('div', 'filter-rule-inputs');
+
+          const fInp = el('input');
+          fInp.type = 'text';
+          fInp.placeholder = 'Trường (kéo từ INPUT thả vào)';
+          fInp.value = rule.field;
+          fInp.disabled = !canEdit;
+          attachDropTarget(fInp);
+          fInp.addEventListener('input', () => {
+            rule.field = fInp.value.replace(/^\{\{\s*|\s*\}\}$/g, '');
+            syncGroups();
+          });
+
+          const opSel = el('select');
+          opSel.disabled = !canEdit;
+          FILTER_OPS.forEach(([v, l]) => opSel.append(new Option(l, v, false, v === (rule.operator || 'equals'))));
+          const noVal = rule.operator === 'exists' || rule.operator === 'not_exists';
+          const vInp = el('input');
+          vInp.type = 'text';
+          vInp.placeholder = 'Giá trị so sánh';
+          vInp.value = rule.value ?? '';
+          vInp.disabled = !canEdit;
+          vInp.hidden = noVal;
+          attachDropTarget(vInp);
+          vInp.addEventListener('input', () => {
+            rule.value = vInp.value;
+            syncGroups();
+          });
+          opSel.addEventListener('change', () => {
+            rule.operator = opSel.value;
+            vInp.hidden = rule.operator === 'exists' || rule.operator === 'not_exists';
+            syncGroups();
+          });
+
+          inputsWrap.append(fInp, opSel, vInp);
+          row.append(inputsWrap);
+
+          if (canEdit) {
+            const rmBtn = el('button', 'icon-btn danger filter-rm-btn');
+            rmBtn.type = 'button';
+            rmBtn.title = 'Xóa điều kiện';
+            rmBtn.append(makeIcon('close', 13));
+            rmBtn.addEventListener('click', () => {
+              grp.splice(rIdx, 1);
+              if (grp.length === 0) {
+                groups.splice(gIdx, 1);
+                if (groups.length === 0) groups.push([{ field: '', operator: 'equals', value: '' }]);
+              }
+              syncGroups();
+              renderFilterBuilder();
+            });
+            row.append(rmBtn);
+          }
+          card.append(row);
+        });
+
+        if (canEdit) {
+          const addAnd = el('button', 'filter-link-btn', '+ Thêm điều kiện AND');
+          addAnd.type = 'button';
+          addAnd.addEventListener('click', () => {
+            grp.push({ field: '', operator: 'equals', value: '' });
+            renderFilterBuilder();
+          });
+          card.append(addAnd);
+        }
+        children.push(card);
+      });
+
+      if (canEdit) {
+        const actions = el('div', 'filter-actions-bar');
+        const addOr = el('button', 'btn-ghost btn-sm', '+ Thêm nhánh OR');
+        addOr.type = 'button';
+        addOr.addEventListener('click', () => {
+          groups.push([{ field: '', operator: 'equals', value: '' }]);
+          renderFilterBuilder();
+        });
+        actions.append(addOr);
+        children.push(actions);
+      }
+      filterHost.replaceChildren(...children);
+    };
+    renderFilterBuilder();
+    stack.append(filterHost);
     if (canEdit) {
       const del = el('button', 'btn-danger btn-sm', 'Xóa dây nối'); del.type = 'button';
       del.addEventListener('click', () => {
@@ -3277,8 +3422,60 @@ function bindEvents() {
       renderEditorTopBars();
     }
   });
-  document.getElementById('zoom-in-btn').addEventListener('click', () => { state.zoom = Math.min(1.5, +(state.zoom + 0.1).toFixed(1)); renderEditorCanvas(); });
-  document.getElementById('zoom-out-btn').addEventListener('click', () => { state.zoom = Math.max(0.5, +(state.zoom - 0.1).toFixed(1)); renderEditorCanvas(); });
+  document.getElementById('zoom-in-btn').addEventListener('click', () => { state.zoom = Math.min(1.65, +(state.zoom + 0.1).toFixed(2)); renderEditorCanvas(); });
+  document.getElementById('zoom-out-btn').addEventListener('click', () => { state.zoom = Math.max(0.45, +(state.zoom - 0.1).toFixed(2)); renderEditorCanvas(); });
+
+  // Ctrl + mouse wheel zoom (anchored at cursor) & right-click drag pan on canvas
+  const viewport = document.getElementById('editor-viewport');
+  viewport.addEventListener('wheel', ev => {
+    if (!(ev.ctrlKey || ev.metaKey)) return;
+    ev.preventDefault();
+    const prevZoom = state.zoom;
+    const delta = ev.deltaY < 0 ? 0.08 : -0.08;
+    const nextZoom = Math.max(0.45, Math.min(1.65, +(prevZoom + delta).toFixed(2)));
+    if (nextZoom === prevZoom) return;
+    const rect = viewport.getBoundingClientRect();
+    const cx = ev.clientX - rect.left;
+    const cy = ev.clientY - rect.top;
+    const stageX = (viewport.scrollLeft + cx) / prevZoom;
+    const stageY = (viewport.scrollTop + cy) / prevZoom;
+    state.zoom = nextZoom;
+    document.getElementById('editor-stage').style.transform = `scale(${state.zoom})`;
+    document.getElementById('zoom-label').textContent = `${Math.round(state.zoom * 100)}%`;
+    viewport.scrollLeft = Math.max(0, stageX * nextZoom - cx);
+    viewport.scrollTop = Math.max(0, stageY * nextZoom - cy);
+  }, { passive: false });
+
+  let isPanning = false;
+  let panStartX = 0;
+  let panStartY = 0;
+  let panScrollLeft = 0;
+  let panScrollTop = 0;
+  viewport.addEventListener('contextmenu', ev => {
+    if (ev.target instanceof Element && ev.target.closest('#inspector-drawer, #app-picker, #find-popover')) return;
+    ev.preventDefault();
+  });
+  viewport.addEventListener('mousedown', ev => {
+    if (ev.button !== 2) return;
+    if (ev.target instanceof Element && ev.target.closest('#inspector-drawer, #app-picker, #find-popover')) return;
+    isPanning = true;
+    panStartX = ev.clientX;
+    panStartY = ev.clientY;
+    panScrollLeft = viewport.scrollLeft;
+    panScrollTop = viewport.scrollTop;
+    viewport.classList.add('is-panning');
+    ev.preventDefault();
+  });
+  window.addEventListener('mousemove', ev => {
+    if (!isPanning) return;
+    viewport.scrollLeft = panScrollLeft - (ev.clientX - panStartX);
+    viewport.scrollTop = panScrollTop - (ev.clientY - panStartY);
+  });
+  window.addEventListener('mouseup', () => {
+    if (!isPanning) return;
+    isPanning = false;
+    viewport.classList.remove('is-panning');
+  });
   document.getElementById('auto-layout-btn').addEventListener('click', autoLayoutGraph);
   document.getElementById('editor-runs-btn').addEventListener('click', () => {
     if (!state.draftFlow?.id) return;
