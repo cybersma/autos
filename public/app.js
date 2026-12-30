@@ -3149,14 +3149,28 @@ function bindEvents() {
     switchView('overview', 'workflows');
   });
 
-  // Canvas & Find popover
-  document.getElementById('editor-viewport').addEventListener('click', ev => {
-    if (ev.target.id === 'editor-viewport' || ev.target.id === 'editor-stage') {
-      state.selection = null;
-      document.getElementById('find-popover').hidden = true;
-      renderEditorCanvas();
-      renderInspectorDrawer();
+  // Canvas & Find popover — clicking anywhere outside the inspector closes it
+  document.getElementById('view-editor').addEventListener('click', ev => {
+    const target = ev.target;
+    if (!(target instanceof Element)) return;
+    if (!target.isConnected) return;
+    const findPop = document.getElementById('find-popover');
+    if (findPop && !findPop.hidden && !target.closest('#find-popover, #editor-find-btn')) {
+      findPop.hidden = true;
     }
+    if (!state.selection) return;
+    if (document.querySelector('dialog[open]')) return;
+    if (target.closest(
+      '#inspector-drawer, .node-wrap, .edge-pill-group, .canvas-edge-path, ' +
+      '#editor-settings-btn, #editor-trigger-chip, #editor-payload-btn, ' +
+      '#editor-run-btn, #editor-save-btn, #find-popover, #editor-find-btn, ' +
+      '#app-picker, #picker-backdrop, dialog',
+    )) {
+      return;
+    }
+    state.selection = null;
+    renderEditorCanvas();
+    renderInspectorDrawer();
   });
   document.getElementById('editor-find-btn').addEventListener('click', () => {
     const pop = document.getElementById('find-popover');
@@ -3247,6 +3261,7 @@ function bindEvents() {
   });
   document.addEventListener('keydown', ev => {
     if (ev.key === 'Escape') {
+      if (document.querySelector('dialog[open]')) return;
       if (state.picker.open) closeAppPicker();
       else if (state.activeView === 'editor' && state.selection) {
         state.selection = null;
