@@ -1160,7 +1160,7 @@ test('Slack Bot Access Token credential, auth.test, chat.postMessage, and signin
     postAuth = init?.headers?.authorization || '';
     postPayload = JSON.parse(init.body);
     if (postOk) {
-      return new Response(JSON.stringify({ ok: true, channel: postPayload.channel, ts: '1700000.123' }), { status: 200 });
+      return new Response(JSON.stringify({ ok: true, channel: postPayload.channel, ts: '1700000.123', message: { text: postPayload.text, bot_id: 'B1' } }), { status: 200 });
     }
     return new Response(JSON.stringify({ ok: false, error: 'channel_not_found' }), { status: 200 });
   };
@@ -1178,7 +1178,65 @@ test('Slack Bot Access Token credential, auth.test, chat.postMessage, and signin
   assert.equal(postAuth, 'Bearer xoxb-test-token-123');
   assert.equal(postPayload.channel, 'C0123456');
   assert.equal(postPayload.blocks[0].type, 'header');
+  assert.equal(runOk.stepsLog[1].data.ok, true);
+  assert.equal(runOk.stepsLog[1].data.channel, 'C0123456');
   assert.equal(runOk.stepsLog[1].data.mode, 'bot_token');
+
+  // Simple Text Message + threadTs (matching n8n)
+  const runText = await executeFlow(env, 'ws_mkt', {
+    id: 'f-slack', name: 'Slack Text Flow',
+    steps: [
+      { type: 'chat_notify', name: 'Simple Slack', connectionId: cid, channel: 'slack', messageType: 'text', slackChannel: 'C0C932XEAMP', message: 'Email đã được tạo.', threadTs: '1700000.001' },
+    ],
+  }, {}, { fetchImpl: mockSlackFetch });
+  assert.equal(runText.ok, true);
+  assert.equal(postPayload.channel, 'C0C932XEAMP');
+  assert.equal(postPayload.text, 'Email đã được tạo.');
+  assert.equal(postPayload.thread_ts, '1700000.001');
+  assert.equal(postPayload.blocks, undefined);
+  assert.equal(runText.stepsLog[0].data.message.bot_id, 'B1');
+
+  // not_in_channel -> auto conversations.join succeeds -> retry chat.postMessage succeeds
+  let attempt = 0;
+  const calls = [];
+  const joinOkFetch = async (url, init) => {
+    calls.push(String(url));
+    if (String(url).endsWith('/chat.postMessage')) {
+      attempt += 1;
+      if (attempt === 1) return new Response(JSON.stringify({ ok: false, error: 'not_in_channel' }), { status: 200 });
+      return new Response(JSON.stringify({ ok: true, channel: 'C0JOINED', ts: '1700001.234', message: { text: 'ok' } }), { status: 200 });
+    }
+    if (String(url).endsWith('/conversations.join')) {
+      assert.equal(JSON.parse(init.body).channel, 'C0JOINED');
+      return new Response(JSON.stringify({ ok: true, channel: { id: 'C0JOINED' } }), { status: 200 });
+    }
+    throw new Error(`Unexpected URL ${url}`);
+  };
+  const runJoinOk = await executeFlow(env, 'ws_mkt', {
+    id: 'f-slack', name: 'Slack Auto Join',
+    steps: [{ type: 'chat_notify', name: 'Join & Post', connectionId: cid, channel: 'slack', messageType: 'text', slackChannel: 'C0JOINED', message: 'Hello' }],
+  }, {}, { fetchImpl: joinOkFetch });
+  assert.equal(runJoinOk.ok, true);
+  assert.deepEqual(calls, [
+    'https://slack.com/api/chat.postMessage',
+    'https://slack.com/api/conversations.join',
+    'https://slack.com/api/chat.postMessage',
+  ]);
+
+  // not_in_channel when conversations.join fails -> clear /invite error message
+  const joinFailFetch = async url => {
+    if (String(url).endsWith('/chat.postMessage')) {
+      return new Response(JSON.stringify({ ok: false, error: 'not_in_channel' }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ ok: false, error: 'missing_scope' }), { status: 200 });
+  };
+  const runJoinFail = await executeFlow(env, 'ws_mkt', {
+    id: 'f-slack', name: 'Slack Join Fail',
+    steps: [{ type: 'chat_notify', name: 'Post', connectionId: cid, channel: 'slack', slackChannel: 'C0D0RF8D17Y', message: 'Hello' }],
+  }, {}, { fetchImpl: joinFailFetch });
+  assert.equal(runJoinFail.ok, false);
+  assert.ok(runJoinFail.errorMessage.includes('not_in_channel'));
+  assert.ok(runJoinFail.errorMessage.includes('/invite'));
 
   // Override slackChannel per node & handle Slack HTTP 200 ok:false error
   postOk = false;

@@ -153,7 +153,7 @@ const APP_CATALOG = [
     desc: 'Gửi thông báo Block Kit bằng Bot Access Token hoặc Webhook.',
     cats: ['popular', 'external'],
     modules: [
-      { type: 'chat_notify', name: 'Gửi tin nhắn Slack', kind: 'ACTION', desc: 'Gửi thông báo Block Kit chuẩn Slack.', config: { channel: 'slack', slackChannel: '', severity: 'info', title: '{{trigger.title}}', message: '{{trigger.message}}', linkUrl: '', linkLabel: 'Xem chi tiết' } },
+      { type: 'chat_notify', name: 'Gửi tin nhắn Slack', kind: 'ACTION', desc: 'Gửi Simple Text hoặc Block Kit chuẩn Slack.', config: { channel: 'slack', messageType: 'text', slackChannel: '', severity: 'info', title: '{{trigger.title}}', message: '{{trigger.message}}', linkUrl: '', linkLabel: 'Xem chi tiết', threadTs: '' } },
     ],
   },
   {
@@ -2799,27 +2799,65 @@ function renderInspectorDrawer() {
       placeholder: `— Chọn kết nối ${chLabel} —`,
       value: cfg.connectionId || '',
       canEdit,
-      onChange: v => { cfg.connectionId = v; },
+      onChange: v => {
+        cfg.connectionId = v;
+        if (ch === 'slack') renderInspectorDrawer();
+      },
     });
-    const sevSel = el('select'); sevSel.disabled = !canEdit;
-    [['info', 'Thông tin (Info)'], ['warn', 'Cảnh báo (Warn)'], ['critical', 'Khẩn cấp (Critical)']].forEach(([v, l]) => sevSel.append(new Option(l, v, false, v === (cfg.severity || 'info'))));
-    sevSel.addEventListener('change', () => { cfg.severity = sevSel.value; setDirty(true); });
-    const sl = el('label', '', 'Mức độ'); sl.append(sevSel);
-    stack.append(connPicker, sl);
     if (ch === 'slack') {
+      const selectedConn = state.connections.find(c => c.id === cfg.connectionId);
+      const isBotConn = selectedConn?.meta?.authType === 'bot_token';
+      const msgType = String(cfg.messageType || 'blocks').toLowerCase();
+      const mtSel = el('select'); mtSel.disabled = !canEdit;
+      [
+        ['text', 'Tin nhắn văn bản đơn (Simple Text, giống n8n)'],
+        ['blocks', 'Slack Block Kit (Tiêu đề + Mức độ + Nút)'],
+      ].forEach(([v, l]) => mtSel.append(new Option(l, v, false, v === msgType)));
+      mtSel.addEventListener('change', () => { cfg.messageType = mtSel.value; setDirty(true); renderInspectorDrawer(); });
+      const mtl = el('label', '', 'Kiểu tin nhắn (Message Type)'); mtl.append(mtSel);
+
       stack.append(
+        connPicker,
         mkField('Kênh Slack (Channel ID / #kênh — trống = mặc định của kết nối)', cfg.slackChannel, v => { cfg.slackChannel = v; }),
-        mkField('Webhook URL (chỉ nhập nếu không dùng kết nối đã lưu)', cfg.url, v => { cfg.url = v; }),
       );
-    } else if (ch === 'telegram') {
-      stack.append(
-        mkField('Telegram Chat ID (trống = mặc định của kết nối)', cfg.chatId, v => { cfg.chatId = v; }),
-        mkField('Bot API URL (nếu chưa chọn kết nối)', cfg.url, v => { cfg.url = v; }),
-      );
+      if (!isBotConn) {
+        stack.append(mkField('Webhook URL (chỉ nhập nếu không dùng kết nối đã lưu)', cfg.url, v => { cfg.url = v; }));
+      }
+      stack.append(mtl);
+      if (msgType === 'text') {
+        stack.append(
+          mkField('Nội dung tin nhắn (Message Text)', cfg.message, v => { cfg.message = v; }, { textarea: true }),
+          mkField('Thread TS (tùy chọn — trả lời vào chuỗi)', cfg.threadTs, v => { cfg.threadTs = v; }),
+        );
+      } else {
+        const sevSel = el('select'); sevSel.disabled = !canEdit;
+        [['info', 'Thông tin (Info)'], ['warn', 'Cảnh báo (Warn)'], ['critical', 'Khẩn cấp (Critical)']].forEach(([v, l]) => sevSel.append(new Option(l, v, false, v === (cfg.severity || 'info'))));
+        sevSel.addEventListener('change', () => { cfg.severity = sevSel.value; setDirty(true); });
+        const sl = el('label', '', 'Mức độ'); sl.append(sevSel);
+        stack.append(
+          sl,
+          mkField('Tiêu đề', cfg.title, v => { cfg.title = v; }),
+          mkField('Nội dung', cfg.message, v => { cfg.message = v; }, { textarea: true }),
+          mkField('Link URL (tùy chọn)', cfg.linkUrl, v => { cfg.linkUrl = v; }),
+          mkField('Thread TS (tùy chọn — trả lời vào chuỗi)', cfg.threadTs, v => { cfg.threadTs = v; }),
+        );
+      }
     } else {
-      stack.append(mkField('Webhook URL (nếu chưa chọn kết nối)', cfg.url, v => { cfg.url = v; }));
+      const sevSel = el('select'); sevSel.disabled = !canEdit;
+      [['info', 'Thông tin (Info)'], ['warn', 'Cảnh báo (Warn)'], ['critical', 'Khẩn cấp (Critical)']].forEach(([v, l]) => sevSel.append(new Option(l, v, false, v === (cfg.severity || 'info'))));
+      sevSel.addEventListener('change', () => { cfg.severity = sevSel.value; setDirty(true); });
+      const sl = el('label', '', 'Mức độ'); sl.append(sevSel);
+      stack.append(connPicker, sl);
+      if (ch === 'telegram') {
+        stack.append(
+          mkField('Telegram Chat ID (trống = mặc định của kết nối)', cfg.chatId, v => { cfg.chatId = v; }),
+          mkField('Bot API URL (nếu chưa chọn kết nối)', cfg.url, v => { cfg.url = v; }),
+        );
+      } else {
+        stack.append(mkField('Webhook URL (nếu chưa chọn kết nối)', cfg.url, v => { cfg.url = v; }));
+      }
+      stack.append(mkField('Tiêu đề', cfg.title, v => { cfg.title = v; }), mkField('Nội dung', cfg.message, v => { cfg.message = v; }, { textarea: true }), mkField('Link URL (tùy chọn)', cfg.linkUrl, v => { cfg.linkUrl = v; }));
     }
-    stack.append(mkField('Tiêu đề', cfg.title, v => { cfg.title = v; }), mkField('Nội dung', cfg.message, v => { cfg.message = v; }, { textarea: true }), mkField('Link URL (tùy chọn)', cfg.linkUrl, v => { cfg.linkUrl = v; }));
   } else if (node.type === 'webhook_response') {
     stack.append(
       mkField('HTTP Status Code', cfg.statusCode ?? 200, v => { cfg.statusCode = Number(v || 200); }, { type: 'number' }),

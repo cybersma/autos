@@ -178,27 +178,75 @@ export async function runChatNotify(env, workspaceId, cfg, context, deps) {
     if (!targetChannel) {
       throw new Error('Thiếu kênh Slack (Channel ID hoặc #kênh — cấu hình ở node hoặc kết nối Slack).');
     }
-    const res = await fetchWithTimeout(fetchImpl, 'https://slack.com/api/chat.postMessage', {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json; charset=utf-8',
-        authorization: `Bearer ${conn.config.accessToken}`,
-        'user-agent': 'CyberSMA-Autos/0.4',
-      },
-      body: JSON.stringify({
+    const msgType = String(cfg.messageType || 'blocks').toLowerCase();
+    const threadTs = String(renderTemplate(cfg.threadTs || '', context)).trim();
+    const postBody = msgType === 'text'
+      ? {
+        channel: targetChannel,
+        text: message || title,
+        ...(threadTs ? { thread_ts: threadTs } : {}),
+      }
+      : {
         channel: targetChannel,
         text: payload.text,
         blocks: payload.blocks,
-      }),
-    });
-    const data = await res.json().catch(() => ({}));
+        ...(threadTs ? { thread_ts: threadTs } : {}),
+      };
+    const slackHeaders = {
+      'content-type': 'application/json; charset=utf-8',
+      authorization: `Bearer ${conn.config.accessToken}`,
+      'user-agent': 'CyberSMA-Autos/0.4',
+    };
+    const postSlackMessage = async () => {
+      const r = await fetchWithTimeout(fetchImpl, 'https://slack.com/api/chat.postMessage', {
+        method: 'POST',
+        headers: slackHeaders,
+        body: JSON.stringify(postBody),
+      });
+      const d = await r.json().catch(() => ({}));
+      return { res: r, data: d };
+    };
+
+    let { res, data } = await postSlackMessage();
+    if (data?.error === 'not_in_channel') {
+      const joinRes = await fetchWithTimeout(fetchImpl, 'https://slack.com/api/conversations.join', {
+        method: 'POST',
+        headers: slackHeaders,
+        body: JSON.stringify({ channel: targetChannel }),
+      }).catch(() => null);
+      const joinData = joinRes ? await joinRes.json().catch(() => ({})) : {};
+      if (joinData?.ok === true) {
+        ({ res, data } = await postSlackMessage());
+      }
+    }
+
     if (!res.ok || data?.ok !== true) {
-      throw new Error(`Gửi Slack Bot API thất bại (${data?.error || `HTTP ${res.status}`}).`);
+      const errCode = data?.error || `HTTP ${res.status}`;
+      if (errCode === 'not_in_channel') {
+        throw new Error(`Bot chưa có trong kênh Slack "${targetChannel}" (not_in_channel). Hãy mở kênh trên Slack và gõ /invite @ten_bot (hoặc cấp quyền chat:write.public / channels:join cho Slack App).`);
+      }
+      if (errCode === 'channel_not_found') {
+        throw new Error(`Không tìm thấy kênh Slack "${targetChannel}" (channel_not_found). Kiểm tra lại Channel ID hoặc mời bot vào kênh private.`);
+      }
+      if (errCode === 'invalid_auth' || errCode === 'token_revoked') {
+        throw new Error(`Slack Access Token không hợp lệ hoặc đã bị thu hồi (${errCode}).`);
+      }
+      if (errCode === 'missing_scope') {
+        throw new Error('Slack App thiếu quyền gửi tin nhắn (missing_scope — cần tối thiểu chat:write).');
+      }
+      throw new Error(`Gửi Slack Bot API thất bại (${errCode}).`);
     }
     return {
       status: 'success',
-      data: { channel: 'slack', mode: 'bot_token', targetChannel: data.channel || targetChannel, ts: data.ts || '', severity, title, httpStatus: res.status },
-      message: `Đã gửi Slack Bot tới ${targetChannel} (${severity}).`,
+      data: {
+        ok: true,
+        channel: data.channel || targetChannel,
+        ts: data.ts || '',
+        message: data.message || { text: postBody.text },
+        mode: 'bot_token',
+        httpStatus: res.status,
+      },
+      message: `Đã gửi Slack Bot tới ${targetChannel}.`,
     };
   }
 
