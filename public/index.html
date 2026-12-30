@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
-  <link rel="stylesheet" href="app.css?v=12">
+  <link rel="stylesheet" href="app.css?v=13">
 </head>
 <body>
   <!-- Unauthenticated SSO Login View -->
@@ -254,6 +254,39 @@
           <button type="button" class="dock-plus-btn" id="dock-add-btn" title="Mở thư viện Ứng dụng &amp; Module"></button>
         </div>
 
+        <div id="editor-history-banner" class="history-banner" hidden>
+          <span id="history-banner-text">Đang xem lại lượt chạy cũ</span>
+          <div class="inline-row">
+            <button type="button" class="btn-ghost btn-sm" id="history-replay-btn">Phát lại</button>
+            <button type="button" class="btn-primary btn-sm" id="history-apply-btn">Nạp Payload &amp; Chỉnh sửa</button>
+            <button type="button" class="icon-btn" id="history-exit-btn" title="Đóng xem lịch sử">×</button>
+          </div>
+        </div>
+
+        <aside id="editor-history-drawer" class="history-drawer" aria-label="Lịch sử chạy quy trình" hidden>
+          <div class="inspector-head">
+            <div class="inspector-head-title">
+              <div>
+                <strong>Lịch sử chạy</strong>
+                <small id="history-drawer-subtitle">7 ngày gần nhất</small>
+              </div>
+            </div>
+            <div class="inline-row">
+              <button type="button" class="icon-btn" id="history-refresh-btn" title="Làm mới lịch sử"></button>
+              <button type="button" class="icon-btn" id="history-close-btn" title="Đóng lịch sử"></button>
+            </div>
+          </div>
+          <div class="history-toolbar">
+            <select id="history-status-filter" class="ov-select" aria-label="Lọc trạng thái lịch sử">
+              <option value="all">Tất cả kết quả</option>
+              <option value="success">Thành công</option>
+              <option value="failed">Lỗi</option>
+              <option value="skipped">Bỏ qua (lọc)</option>
+            </select>
+          </div>
+          <div id="history-runs-list" class="history-list"></div>
+        </aside>
+
         <div id="find-popover" class="find-popover" hidden>
           <input id="find-module-input" type="search" placeholder="Tìm module trên canvas...">
           <div id="find-module-results" class="find-results"></div>
@@ -421,6 +454,6 @@
   </dialog>
 
   <div id="toast" class="toast" hidden></div>
-  <script src="app.js?v=17" defer></script>
+  <script src="app.js?v=18" defer></script>
 </body>
 </html>

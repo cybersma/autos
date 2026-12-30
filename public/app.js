@@ -306,6 +306,11 @@ const state = {
   lastWebhookToken: '',
   lastTestResult: null,
   latestRunPayload: null,
+  isRunningFlow: false,
+  historyOpen: false,
+  historyRuns: [],
+  viewingRunId: null,
+  execAnim: { token: 0, activeNodeId: null, activeEdgeId: null, revealedNodeIds: null, executedEdges: new Map() },
   outputViewMode: 'json',
   kvModes: {},
   zoom: 1,
@@ -553,7 +558,7 @@ function switchOverviewTab(tab) {
   if (tab === 'datastore') loadDatastore();
 }
 
-function openFlowInEditor(flow) {
+function openFlowInEditor(flow, { skipAutoLatest = false } = {}) {
   state.selectedFlowId = flow.id || null;
   state.draftFlow = structuredClone(flow);
   ensureGraph(state.draftFlow);
@@ -561,18 +566,25 @@ function openFlowInEditor(flow) {
   state.lastWebhookToken = '';
   state.lastTestResult = null;
   state.latestRunPayload = null;
+  state.isRunningFlow = false;
+  state.historyOpen = false;
+  state.historyRuns = [];
+  state.viewingRunId = null;
+  state.execAnim = { token: state.execAnim.token + 1, activeNodeId: null, activeEdgeId: null, revealedNodeIds: null, executedEdges: new Map() };
   state.kvModes = {};
   setDirty(!flow.id);
+  renderHistoryDrawer();
+  renderHistoryBanner();
   switchView('editor');
 
   // Auto-load latest real run data so INPUT / OUTPUT JSON trees reflect actual flow payloads immediately
-  if (flow.id) {
+  if (flow.id && !skipAutoLatest) {
     const targetId = flow.id;
     api(`/api/runs?flowId=${encodeURIComponent(targetId)}`).then(res => {
-      if (state.draftFlow?.id !== targetId) return;
+      if (state.draftFlow?.id !== targetId || state.viewingRunId) return;
       const latest = (res?.runs || [])[0];
       if (!latest) return;
-      if (latest.triggerPayload && typeof latest.triggerPayload === 'object') {
+      if (!state.latestRunPayload && latest.triggerPayload && typeof latest.triggerPayload === 'object') {
         state.latestRunPayload = latest.triggerPayload;
       }
       if (!state.lastTestResult && Array.isArray(latest.stepsLog) && latest.stepsLog.length) {
@@ -583,6 +595,7 @@ function openFlowInEditor(flow) {
           stepsLog: latest.stepsLog,
           fromHistory: true,
         };
+        state.execAnim.executedEdges = computeExecutedEdges(ensureGraph(state.draftFlow), latest.stepsLog);
         renderEditorCanvas();
       }
       if (state.selection) renderInspectorDrawer();
@@ -1157,6 +1170,14 @@ function renderRunsView() {
     const card = el('div', 'run-card');
     const top = el('div', 'badges');
     top.append(statusBadge(r.status), el('strong', '', r.flowName || r.flowId), el('span', 'badge info', r.triggerSource), el('small', 'muted', `${r.durationMs} ms · ${formatDate(r.createdAt)}`));
+    const targetFlow = state.flows.find(f => f.id === r.flowId);
+    if (state.me?.canEdit && targetFlow) {
+      const editBtn = el('button', 'btn-ghost btn-sm', 'Mở & Nạp Payload');
+      editBtn.type = 'button';
+      editBtn.style.marginLeft = 'auto';
+      editBtn.addEventListener('click', () => loadRunPayloadToEditor(r, { openFlow: true }));
+      top.append(editBtn);
+    }
     card.append(top);
     if (r.errorMessage) card.append(el('div', 'muted', `Lỗi: ${r.errorMessage}`));
     const ul = el('ul', 'run-steps');
@@ -1164,6 +1185,233 @@ function renderRunsView() {
     card.append(ul);
     return card;
   }));
+}
+
+// --- Live Execution Animation & In-Editor History ---
+function computeExecutedEdges(graph, stepsLog) {
+  const statusByNode = new Map();
+  (stepsLog || []).forEach(s => {
+    if (s?.nodeId) statusByNode.set(s.nodeId, s.status === 'failed' ? 'failed' : 'success');
+  });
+  const map = new Map();
+  (graph?.edges || []).forEach(edge => {
+    if (edge.disabled) return;
+    const srcExecuted = edge.source === 'trigger' || statusByNode.has(edge.source);
+    const tgtStatus = statusByNode.get(edge.target);
+    if (srcExecuted && tgtStatus) {
+      map.set(edge.id, tgtStatus);
+    }
+  });
+  return map;
+}
+
+function animateEdgeDot(edgeId, durationMs = 240) {
+  return new Promise(resolve => {
+    const svg = document.getElementById('canvas-edges');
+    const pathEl = svg?.querySelector(`path[data-edge-id="${CSS.escape(edgeId)}"]`);
+    if (!pathEl || typeof pathEl.getTotalLength !== 'function') {
+      setTimeout(resolve, 60);
+      return;
+    }
+    const len = pathEl.getTotalLength();
+    if (!len || !Number.isFinite(len)) {
+      resolve();
+      return;
+    }
+    const dot = svgEl('circle', { r: '5.5', class: 'flow-pulse-dot' });
+    svg.append(dot);
+    const t0 = performance.now();
+    const tick = now => {
+      const p = Math.min(1, (now - t0) / durationMs);
+      const pt = pathEl.getPointAtLength(p * len);
+      dot.setAttribute('cx', String(pt.x));
+      dot.setAttribute('cy', String(pt.y));
+      if (p < 1) requestAnimationFrame(tick);
+      else {
+        dot.remove();
+        resolve();
+      }
+    };
+    requestAnimationFrame(tick);
+  });
+}
+
+async function replayExecutionAnimation(graph, res) {
+  const steps = Array.isArray(res?.stepsLog) ? res.stepsLog : [];
+  if (!steps.length) {
+    state.execAnim.executedEdges = new Map();
+    renderEditorCanvas();
+    return;
+  }
+  const myToken = state.execAnim.token + 1;
+  state.execAnim.token = myToken;
+  const revealed = new Set();
+  const executedEdges = new Map();
+  state.execAnim.revealedNodeIds = revealed;
+  state.execAnim.executedEdges = executedEdges;
+  state.execAnim.activeNodeId = null;
+  state.execAnim.activeEdgeId = null;
+  renderEditorCanvas();
+
+  const seenNodes = new Set(['trigger']);
+  for (const step of steps) {
+    if (state.execAnim.token !== myToken) return;
+    const nodeId = step?.nodeId;
+    if (!nodeId) continue;
+    const incoming = (graph?.edges || []).find(e => !e.disabled && e.target === nodeId && seenNodes.has(e.source));
+    if (incoming) {
+      state.execAnim.activeEdgeId = incoming.id;
+      renderEdgesOnly();
+      await animateEdgeDot(incoming.id, 240);
+      if (state.execAnim.token !== myToken) return;
+      executedEdges.set(incoming.id, step.status === 'failed' ? 'failed' : 'success');
+      state.execAnim.activeEdgeId = null;
+    }
+    state.execAnim.activeNodeId = nodeId;
+    revealed.add(nodeId);
+    seenNodes.add(nodeId);
+    renderEditorCanvas();
+    await new Promise(r => setTimeout(r, 180));
+  }
+  if (state.execAnim.token !== myToken) return;
+  state.execAnim.activeNodeId = null;
+  state.execAnim.activeEdgeId = null;
+  state.execAnim.revealedNodeIds = null;
+  renderEditorCanvas();
+}
+
+function renderHistoryBanner() {
+  const banner = document.getElementById('editor-history-banner');
+  if (!banner) return;
+  if (!state.viewingRunId || !state.lastTestResult) {
+    banner.hidden = true;
+    return;
+  }
+  const run = state.historyRuns.find(r => r.id === state.viewingRunId);
+  const txt = document.getElementById('history-banner-text');
+  if (txt) {
+    const label = run ? `${run.status.toUpperCase()} · ${run.durationMs} ms · ${formatDate(run.createdAt)}` : state.lastTestResult.status;
+    txt.textContent = `Đang xem lại lượt chạy: ${label}`;
+  }
+  banner.hidden = false;
+}
+
+async function loadEditorHistory() {
+  if (!state.draftFlow?.id) {
+    state.historyRuns = [];
+    renderEditorHistory();
+    return;
+  }
+  const flowId = state.draftFlow.id;
+  try {
+    const res = await api(`/api/runs?flowId=${encodeURIComponent(flowId)}&limit=30`);
+    if (state.draftFlow?.id !== flowId) return;
+    state.historyRuns = res?.runs || [];
+  } catch (err) {
+    toast(err.message);
+  }
+  renderEditorHistory();
+}
+
+function renderHistoryDrawer() {
+  const drawer = document.getElementById('editor-history-drawer');
+  if (!drawer) return;
+  drawer.hidden = !state.historyOpen;
+  if (state.historyOpen) renderEditorHistory();
+}
+
+function renderEditorHistory() {
+  const list = document.getElementById('history-runs-list');
+  const sub = document.getElementById('history-drawer-subtitle');
+  if (!list) return;
+  if (sub) {
+    sub.textContent = state.draftFlow?.id
+      ? `${state.historyRuns.length} lượt chạy · 7 ngày gần nhất`
+      : 'Lưu quy trình để xem lịch sử';
+  }
+  const stFilter = document.getElementById('history-status-filter')?.value || 'all';
+  const items = state.historyRuns.filter(r => stFilter === 'all' || r.status === stFilter);
+  if (!items.length) {
+    list.replaceChildren(el('p', 'muted history-empty', stFilter === 'all' ? 'Chưa có lượt chạy nào.' : 'Không có lượt chạy khớp bộ lọc.'));
+    return;
+  }
+  list.replaceChildren(...items.map(r => {
+    const card = el('div', `history-item${state.viewingRunId === r.id ? ' is-active' : ''}`);
+    const top = el('div', 'history-item-top');
+    top.append(statusBadge(r.status), el('span', 'badge info', r.triggerSource || 'run'), el('small', 'muted', `${r.durationMs} ms`));
+    const meta = el('div', 'history-item-meta', `${formatDate(r.createdAt)} · ${(r.stepsLog || []).length} bước`);
+    card.append(top, meta);
+    if (r.errorMessage) card.append(el('div', 'history-item-err', r.errorMessage));
+    if (state.me?.canEdit) {
+      const actions = el('div', 'history-item-actions');
+      const loadBtn = el('button', 'btn-ghost btn-sm', 'Nạp & Sửa');
+      loadBtn.type = 'button';
+      loadBtn.addEventListener('click', ev => {
+        ev.stopPropagation();
+        loadRunPayloadToEditor(r);
+      });
+      actions.append(loadBtn);
+      card.append(actions);
+    }
+    card.addEventListener('click', () => inspectHistoricalRun(r));
+    return card;
+  }));
+}
+
+async function inspectHistoricalRun(run) {
+  if (!run || !state.draftFlow) return;
+  state.viewingRunId = run.id;
+  state.latestRunPayload = run.triggerPayload && typeof run.triggerPayload === 'object' ? structuredClone(run.triggerPayload) : {};
+  state.lastTestResult = {
+    ok: run.status !== 'failed',
+    status: run.status,
+    durationMs: run.durationMs,
+    stepsLog: run.stepsLog || [],
+    errorMessage: run.errorMessage || '',
+    fromHistory: true,
+  };
+  renderHistoryBanner();
+  renderEditorHistory();
+  if (state.selection) renderInspectorDrawer();
+  await replayExecutionAnimation(ensureGraph(state.draftFlow), state.lastTestResult);
+  if (state.selection) renderInspectorDrawer();
+}
+
+function loadRunPayloadToEditor(run, { openFlow = false } = {}) {
+  if (!run) return;
+  if (openFlow) {
+    const flow = state.flows.find(f => f.id === run.flowId);
+    if (!flow) {
+      toast('Không tìm thấy quy trình gốc.');
+      return;
+    }
+    openFlowInEditor(flow, { skipAutoLatest: true });
+  }
+  if (!state.draftFlow) return;
+  const payload = run.triggerPayload && typeof run.triggerPayload === 'object' && !Array.isArray(run.triggerPayload)
+    ? structuredClone(run.triggerPayload)
+    : {};
+  if (Object.keys(payload).length > 0) {
+    setSamplePayloadForFlow(state.draftFlow, payload);
+  }
+  state.latestRunPayload = payload;
+  state.lastTestResult = {
+    ok: run.status !== 'failed',
+    status: run.status,
+    durationMs: run.durationMs,
+    stepsLog: run.stepsLog || [],
+    errorMessage: run.errorMessage || '',
+    fromHistory: true,
+  };
+  state.viewingRunId = null;
+  state.execAnim.executedEdges = computeExecutedEdges(ensureGraph(state.draftFlow), run.stepsLog || []);
+  state.selection = { kind: 'trigger', id: 'trigger' };
+  renderHistoryBanner();
+  renderEditorHistory();
+  renderEditorTopBars();
+  renderEditorCanvas();
+  renderInspectorDrawer();
+  toast('Đã nạp Payload từ lịch sử chạy vào quy trình để chỉnh sửa.');
 }
 
 // --- Fullscreen Make.com Scenario Editor ---
@@ -1207,8 +1455,11 @@ function renderEdgesOnly() {
     const d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
     const isSel = state.selection?.kind === 'edge' && state.selection.id === edge.id;
     const hasFilter = edgeHasFilter(edge.filter);
-    const cls = `canvas-edge-path${isSel ? ' is-selected' : ''}${edge.disabled ? ' is-disabled' : ''}${edge.isFallback ? ' is-fallback' : ''}${edge.isErrorRoute ? ' is-error' : ''}`;
-    const path = svgEl('path', { d, class: cls });
+    const execEdgeStatus = state.execAnim.executedEdges?.get(edge.id) || '';
+    const isEdgeActive = state.execAnim.activeEdgeId === edge.id;
+    const isEdgeRunning = state.isRunningFlow && !edge.disabled;
+    const cls = `canvas-edge-path${isSel ? ' is-selected' : ''}${edge.disabled ? ' is-disabled' : ''}${edge.isFallback ? ' is-fallback' : ''}${edge.isErrorRoute ? ' is-error' : ''}${isEdgeRunning ? ' is-running' : ''}${isEdgeActive ? ' is-active-flow' : ''}${execEdgeStatus === 'success' ? ' is-executed-ok' : ''}${execEdgeStatus === 'failed' ? ' is-executed-err' : ''}`;
+    const path = svgEl('path', { d, class: cls, 'data-edge-id': edge.id });
     path.addEventListener('click', ev => {
       ev.stopPropagation();
       state.selection = { kind: 'edge', id: edge.id };
@@ -1314,7 +1565,8 @@ function deleteNode(nodeId) {
 
 function makeModuleBubble({ id, name, sub, color, iconName, pos, isTrigger = false }) {
   const isSel = state.selection && state.selection.id === id && state.selection.kind === (isTrigger ? 'trigger' : 'node');
-  const wrap = el('div', `node-wrap${isSel ? ' is-selected' : ''}`);
+  const isStepActive = isTrigger ? state.isRunningFlow : state.execAnim.activeNodeId === id;
+  const wrap = el('div', `node-wrap${isSel ? ' is-selected' : ''}${isStepActive ? ' is-running-step' : ''}`);
   wrap.style.left = `${pos.x}px`;
   wrap.style.top = `${pos.y}px`;
 
@@ -1362,7 +1614,8 @@ function makeModuleBubble({ id, name, sub, color, iconName, pos, isTrigger = fal
   bubble.append(makeIcon(iconName, 31));
 
   if (!isTrigger) {
-    const runRes = getNodeRunResult(id);
+    const showResult = !state.execAnim.revealedNodeIds || state.execAnim.revealedNodeIds.has(id);
+    const runRes = showResult ? getNodeRunResult(id) : null;
     if (runRes) {
       const symbol = runRes.status === 'success' ? '✓' : runRes.status === 'failed' ? '✗' : '–';
       const dot = el('span', `node-status-dot ${runRes.status}`, symbol);
@@ -1461,7 +1714,8 @@ function renderEditorCanvas() {
     }),
     ...g.nodes.map(n => {
       const app = appOfType(n.type, n);
-      const runRes = getNodeRunResult(n.id);
+      const showResult = !state.execAnim.revealedNodeIds || state.execAnim.revealedNodeIds.has(n.id);
+      const runRes = showResult ? getNodeRunResult(n.id) : null;
       return makeModuleBubble({
         id: n.id,
         name: n.name || app.name,
@@ -3328,6 +3582,8 @@ function hydrateStaticIcons() {
   document.getElementById('zoom-in-btn').replaceChildren(makeIcon('plus', 16));
   document.getElementById('auto-layout-btn').replaceChildren(makeIcon('grid', 17));
   document.getElementById('editor-runs-btn').replaceChildren(makeIcon('runs', 17));
+  document.getElementById('history-refresh-btn')?.replaceChildren(makeIcon('runs', 15));
+  document.getElementById('history-close-btn')?.replaceChildren(makeIcon('close', 16));
   document.getElementById('dock-add-btn').replaceChildren(makeIcon('plus', 18));
   document.getElementById('big-start-symbol').replaceChildren(makeIcon('plus', 46));
   document.getElementById('inspector-close-btn').replaceChildren(makeIcon('close', 17));
@@ -3450,9 +3706,9 @@ function bindEvents() {
     if (!state.selection) return;
     if (document.querySelector('dialog[open]')) return;
     if (target.closest(
-      '#inspector-drawer, .node-wrap, .edge-pill-group, .canvas-edge-path, ' +
+      '#inspector-drawer, #editor-history-drawer, #editor-history-banner, .node-wrap, .edge-pill-group, .canvas-edge-path, ' +
       '#editor-settings-btn, #editor-trigger-chip, #editor-payload-btn, ' +
-      '#editor-run-btn, #editor-save-btn, #find-popover, #editor-find-btn, ' +
+      '#editor-run-btn, #editor-save-btn, #editor-runs-btn, #find-popover, #editor-find-btn, ' +
       '#app-picker, #picker-backdrop, dialog',
     )) {
       return;
@@ -3503,6 +3759,15 @@ function bindEvents() {
     const payload = getSamplePayloadForFlow(state.draftFlow);
     const runBtn = document.getElementById('editor-run-btn');
     runBtn.disabled = true;
+    state.viewingRunId = null;
+    state.isRunningFlow = true;
+    state.execAnim.token += 1;
+    state.execAnim.activeNodeId = null;
+    state.execAnim.activeEdgeId = null;
+    state.execAnim.revealedNodeIds = null;
+    state.execAnim.executedEdges = new Map();
+    renderHistoryBanner();
+    renderEditorCanvas();
     try {
       if (!state.draftFlow.id || state.dirty) {
         const saved = await saveCurrentFlow();
@@ -3512,20 +3777,24 @@ function bindEvents() {
         method: 'POST',
         body: JSON.stringify({ payload }),
       });
+      state.isRunningFlow = false;
       state.latestRunPayload = structuredClone(payload);
       state.lastTestResult = res;
       toast(res.ok ? `Chạy thử: ${res.status} (${res.durationMs} ms)` : `Chạy thử lỗi: ${res.errorMessage}`);
+      await replayExecutionAnimation(ensureGraph(state.draftFlow), res);
       const logs = Array.isArray(res.stepsLog) ? res.stepsLog : [];
       const focusStep = logs.find(s => s.status === 'failed') || logs[logs.length - 1];
       if (focusStep?.nodeId) state.selection = { kind: 'node', id: focusStep.nodeId };
-      await Promise.all([loadOverview(), loadFlows()]);
+      await Promise.all([loadOverview(), loadFlows(), state.historyOpen ? loadEditorHistory() : Promise.resolve()]);
       renderEditorTopBars();
       renderEditorCanvas();
       renderInspectorDrawer();
     } catch (err) {
       toast(err.message);
     } finally {
+      state.isRunningFlow = false;
       renderEditorTopBars();
+      renderEditorCanvas();
     }
   });
   document.getElementById('zoom-in-btn').addEventListener('click', () => { state.zoom = Math.min(1.65, +(state.zoom + 0.1).toFixed(2)); renderEditorCanvas(); });
@@ -3584,9 +3853,28 @@ function bindEvents() {
   });
   document.getElementById('auto-layout-btn').addEventListener('click', autoLayoutGraph);
   document.getElementById('editor-runs-btn').addEventListener('click', () => {
-    if (!state.draftFlow?.id) return;
-    state.runsFlowFilter = state.draftFlow.id;
-    switchView('overview', 'executions');
+    state.historyOpen = !state.historyOpen;
+    renderHistoryDrawer();
+    if (state.historyOpen) loadEditorHistory();
+  });
+  document.getElementById('history-close-btn')?.addEventListener('click', () => {
+    state.historyOpen = false;
+    renderHistoryDrawer();
+  });
+  document.getElementById('history-refresh-btn')?.addEventListener('click', loadEditorHistory);
+  document.getElementById('history-status-filter')?.addEventListener('change', renderEditorHistory);
+  document.getElementById('history-exit-btn')?.addEventListener('click', () => {
+    state.viewingRunId = null;
+    renderHistoryBanner();
+    renderEditorHistory();
+  });
+  document.getElementById('history-replay-btn')?.addEventListener('click', () => {
+    if (!state.draftFlow || !state.lastTestResult) return;
+    replayExecutionAnimation(ensureGraph(state.draftFlow), state.lastTestResult);
+  });
+  document.getElementById('history-apply-btn')?.addEventListener('click', () => {
+    const run = state.historyRuns.find(r => r.id === state.viewingRunId);
+    if (run) loadRunPayloadToEditor(run);
   });
   document.getElementById('dock-add-btn').addEventListener('click', () => {
     const src = state.selection?.kind === 'node' ? state.selection.id : null;
