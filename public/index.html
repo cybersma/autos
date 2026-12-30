@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
-  <link rel="stylesheet" href="/app.css?v=15">
+  <link rel="stylesheet" href="/app.css?v=16">
 </head>
 <body>
   <!-- Unauthenticated SSO Login View -->
@@ -452,7 +452,20 @@
     </div>
   </dialog>
 
+  <!-- In-app Unsaved Changes Dialog -->
+  <dialog id="unsaved-dialog" class="confirm-dialog" aria-labelledby="unsaved-title">
+    <h3 id="unsaved-title">Bạn có thay đổi chưa lưu</h3>
+    <p id="unsaved-message" class="muted"></p>
+    <div class="confirm-actions unsaved-actions">
+      <button type="button" class="btn-ghost" id="unsaved-stay-btn">Ở lại</button>
+      <div class="inline-row">
+        <button type="button" class="btn-danger" id="unsaved-discard-btn">Bỏ thay đổi</button>
+        <button type="button" class="btn-primary" id="unsaved-save-btn">Lưu &amp; rời đi</button>
+      </div>
+    </div>
+  </dialog>
+
   <div id="toast" class="toast" hidden></div>
-  <script src="/app.js?v=21" defer></script>
+  <script src="/app.js?v=22" defer></script>
 </body>
 </html>

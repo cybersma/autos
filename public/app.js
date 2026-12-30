@@ -3706,6 +3706,54 @@ async function saveCurrentFlow() {
   }
 }
 
+function showUnsavedDialog(flowName) {
+  return new Promise(resolve => {
+    const dialog = document.getElementById('unsaved-dialog');
+    const msgEl = document.getElementById('unsaved-message');
+    const stayBtn = document.getElementById('unsaved-stay-btn');
+    const discardBtn = document.getElementById('unsaved-discard-btn');
+    const saveBtn = document.getElementById('unsaved-save-btn');
+    if (!dialog || !msgEl || !stayBtn || !discardBtn || !saveBtn) {
+      resolve('discard');
+      return;
+    }
+    msgEl.textContent = `Quy trình "${flowName || 'Quy trình mới'}" có thay đổi chưa được lưu. Bạn muốn lưu lại trước khi rời đi không?`;
+
+    const cleanup = choice => {
+      stayBtn.removeEventListener('click', onStay);
+      discardBtn.removeEventListener('click', onDiscard);
+      saveBtn.removeEventListener('click', onSave);
+      dialog.removeEventListener('cancel', onStay);
+      if (dialog.open) dialog.close();
+      resolve(choice);
+    };
+    const onStay = ev => { if (ev?.preventDefault) ev.preventDefault(); cleanup('stay'); };
+    const onDiscard = () => cleanup('discard');
+    const onSave = () => cleanup('save');
+
+    stayBtn.addEventListener('click', onStay);
+    discardBtn.addEventListener('click', onDiscard);
+    saveBtn.addEventListener('click', onSave);
+    dialog.addEventListener('cancel', onStay);
+    dialog.showModal();
+    stayBtn.focus();
+  });
+}
+
+async function confirmLeaveEditorIfDirty() {
+  if (state.activeView !== 'editor' || !state.dirty || !state.me?.canEdit || !state.draftFlow) {
+    return true;
+  }
+  const choice = await showUnsavedDialog(state.draftFlow.name);
+  if (choice === 'stay') return false;
+  if (choice === 'save') {
+    const saved = await saveCurrentFlow();
+    return Boolean(saved);
+  }
+  setDirty(false);
+  return true;
+}
+
 function hydrateStaticIcons() {
   document.querySelectorAll('[data-icon]').forEach(node => {
     node.replaceChildren(makeIcon(node.dataset.icon, 19));
@@ -3730,7 +3778,8 @@ function hydrateStaticIcons() {
 
 function bindEvents() {
   document.querySelectorAll('#rail-nav .rail-item').forEach(btn => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', async () => {
+      if (!(await confirmLeaveEditorIfDirty())) return;
       const target = btn.dataset.nav || 'overview:workflows';
       if (target.startsWith('overview:')) {
         switchView('overview', target.split(':')[1]);
@@ -3742,7 +3791,10 @@ function bindEvents() {
   document.querySelectorAll('.ov-tab').forEach(tab => {
     tab.addEventListener('click', () => switchOverviewTab(tab.dataset.ovTab));
   });
-  document.getElementById('rail-home-btn').addEventListener('click', () => switchView('overview', 'workflows'));
+  document.getElementById('rail-home-btn').addEventListener('click', async () => {
+    if (!(await confirmLeaveEditorIfDirty())) return;
+    switchView('overview', 'workflows');
+  });
   document.getElementById('go-templates-btn').addEventListener('click', () => switchView('templates'));
 
   // Overview filters & pagination
@@ -3770,6 +3822,7 @@ function bindEvents() {
 
   // Editor top pills
   document.getElementById('editor-back-btn').addEventListener('click', async () => {
+    if (!(await confirmLeaveEditorIfDirty())) return;
     await Promise.all([loadOverview(), loadFlows()]);
     switchView('overview', 'workflows');
   });
@@ -4150,8 +4203,23 @@ function bindEvents() {
     window.location.href = '/';
   });
 
-  window.addEventListener('popstate', () => {
-    if (state.me?.authenticated) applyRouteFromUrl({ replace: true });
+  window.addEventListener('popstate', async () => {
+    if (!state.me?.authenticated) return;
+    if (state.activeView === 'editor' && state.dirty && state.me?.canEdit && state.draftFlow) {
+      const prevPath = buildRoutePath({ view: 'editor', flow: state.draftFlow });
+      if (!(await confirmLeaveEditorIfDirty())) {
+        window.history.pushState({ path: prevPath }, buildDocumentTitle({ view: 'editor', flow: state.draftFlow }), prevPath);
+        return;
+      }
+    }
+    await applyRouteFromUrl({ replace: true });
+  });
+
+  window.addEventListener('beforeunload', ev => {
+    if (state.activeView === 'editor' && state.dirty && state.me?.canEdit) {
+      ev.preventDefault();
+      ev.returnValue = '';
+    }
   });
 }
 
