@@ -9,7 +9,7 @@ import {
   upsertSsoUser,
   verifyPlatformSsoToken,
 } from './auth.js';
-import { clearSessionCookie, encryptJson, randomToken, safeEqual, sha256Hex } from './crypto.js';
+import { clearSessionCookie, decryptJson, encryptJson, randomToken, safeEqual, sha256Hex } from './crypto.js';
 import { countRunsToday, datastoreOp, executeFlow, getLimits, isSafeExternalUrl, normalizeFlowGraph } from './engine.js';
 import {
   destroyWorkspaceData,
@@ -22,7 +22,10 @@ import { AUTOS_TEMPLATES } from './templates.js';
 import { evaluateScheduleBucket } from './schedule.js';
 import { sharedAutosUsage } from './usage.js';
 
-const APP_VERSION = '0.3.0';
+const APP_VERSION = '0.4.0';
+const MAX_VARIABLES_PER_WORKSPACE = 100;
+const MAX_VARIABLE_VALUE_BYTES = 4096;
+const VAR_KEY_RE = /^[A-Za-z_][A-Za-z0-9_.-]{0,63}$/;
 const ALLOWED_TRIGGERS = new Set([
   'manual',
   'webhook',
@@ -364,25 +367,68 @@ export async function handleRequest(request, env, ctx) {
     });
   }
 
-  // --- Overview & Templates ---
+function extractSafeConnectionMeta(kind, config = {}) {
+  let host = '';
+  if (config?.url) {
+    try { host = new URL(config.url).hostname; } catch { host = ''; }
+  }
+  return {
+    host,
+    model: config?.model || '',
+    clientEmail: config?.clientEmail || '',
+    spreadsheetId: config?.spreadsheetId || '',
+    chatId: config?.chatId || '',
+    hasSecret: Boolean(config?.bearerToken || config?.apiKey || config?.privateKeyPem),
+  };
+}
+
+function pemToPkcs8Bytes(pem) {
+  const clean = String(pem || '')
+    .replace(/-----BEGIN [^-]+-----/g, '')
+    .replace(/-----END [^-]+-----/g, '')
+    .replace(/\\n/g, '')
+    .replace(/\s+/g, '');
+  const bin = atob(clean);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+// --- Overview & Templates ---
   if (path === '/api/overview' && request.method === 'GET') {
     const auth = await requireSession(request, env);
     if (auth.error) return auth.error;
     const limits = getLimits(env);
-    const [activeFlows, runsToday, totalFlowsRes, totalConnsRes] = await Promise.all([
+    const nowSec = Math.floor(Date.now() / 1000);
+    const sevenDaysAgo = nowSec - 7 * 86400;
+    const [activeFlows, runsToday, totalFlowsRes, totalConnsRes, runs7dRes, varsCountRes] = await Promise.all([
       countActiveFlows(env.DB, auth.session.workspaceId),
-      countRunsToday(env.DB, auth.session.workspaceId),
+      countRunsToday(env.DB, auth.session.workspaceId, nowSec),
       env.DB.prepare('SELECT COUNT(*) AS cnt FROM autos_flows WHERE workspace_id = ?').bind(auth.session.workspaceId).first(),
       env.DB.prepare('SELECT COUNT(*) AS cnt FROM autos_connections WHERE workspace_id = ?').bind(auth.session.workspaceId).first(),
+      env.DB.prepare('SELECT status, duration_ms FROM autos_runs WHERE workspace_id = ? AND created_at >= ? LIMIT 1000').bind(auth.session.workspaceId, sevenDaysAgo).all(),
+      env.DB.prepare('SELECT COUNT(*) AS cnt FROM autos_variables WHERE workspace_id = ?').bind(auth.session.workspaceId).first().catch(() => ({ cnt: 0 })),
     ]);
+    const recentRuns = runs7dRes?.results || [];
+    const totalRuns7d = recentRuns.length;
+    const failedRuns7d = recentRuns.filter(r => r.status === 'failed').length;
+    const failureRate = totalRuns7d > 0 ? Math.round((failedRuns7d / totalRuns7d) * 1000) / 10 : 0;
+    const avgDurationMs = totalRuns7d > 0
+      ? Math.round(recentRuns.reduce((acc, r) => acc + Number(r.duration_ms || 0), 0) / totalRuns7d)
+      : 0;
     return json({
       workspaceSlug: auth.session.workspaceSlug || '',
-      limits,
+      limits: { ...limits, maxVariables: MAX_VARIABLES_PER_WORKSPACE },
       metrics: {
         activeFlows,
         totalFlows: Number(totalFlowsRes?.cnt || 0),
         runsToday,
         connections: Number(totalConnsRes?.cnt || 0),
+        variablesCount: Number(varsCountRes?.cnt || 0),
+        totalRuns7d,
+        failedRuns7d,
+        failureRate,
+        avgDurationMs,
       },
     });
   }
@@ -610,19 +656,113 @@ export async function handleRequest(request, env, ctx) {
     }
   }
 
-  // --- Connections (AES-256-GCM encrypted at rest; secrets never returned to UI) ---
-  if (path === '/api/connections' && request.method === 'GET') {
+  // --- Workspace Variables (available in every flow via {{vars.<KEY>}}) ---
+  if (path === '/api/variables' && request.method === 'GET') {
     const auth = await requireSession(request, env);
     if (auth.error) return auth.error;
     const res = await env.DB.prepare(
-      'SELECT id, name, kind, created_by, created_at, updated_at FROM autos_connections WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 50',
+      'SELECT var_key, var_value, description, updated_by, updated_at FROM autos_variables WHERE workspace_id = ? ORDER BY var_key ASC LIMIT 100',
     ).bind(auth.session.workspaceId).all();
     return json({
-      connections: (res?.results || []).map(r => ({
-        id: r.id, name: r.name, kind: r.kind, createdBy: r.created_by,
-        createdAt: Number(r.created_at || 0), updatedAt: Number(r.updated_at || 0),
+      variables: (res?.results || []).map(r => ({
+        key: r.var_key,
+        value: r.var_value ?? '',
+        description: r.description || '',
+        updatedBy: r.updated_by || '',
+        updatedAt: Number(r.updated_at || 0),
       })),
+      maxVariables: MAX_VARIABLES_PER_WORKSPACE,
     });
+  }
+  const varMatch = /^\/api\/variables\/([^/]+)$/.exec(path);
+  if (varMatch) {
+    const key = decodeURIComponent(varMatch[1]).trim();
+    if (request.method === 'PUT') {
+      const auth = await requireSession(request, env, { write: true });
+      if (auth.error) return auth.error;
+      if (!VAR_KEY_RE.test(key)) {
+        return json({ error: 'Tên biến chỉ gồm chữ, số, dấu "_", ".", "-" và bắt đầu bằng chữ cái hoặc "_".' }, 400);
+      }
+      const body = await readJson(request);
+      const value = String(body.value ?? '');
+      if (new TextEncoder().encode(value).byteLength > MAX_VARIABLE_VALUE_BYTES) {
+        return json({ error: 'Giá trị biến vượt quá giới hạn 4 KB.' }, 400);
+      }
+      const description = String(body.description || '').trim().slice(0, 240);
+      const existing = await env.DB.prepare(
+        'SELECT var_key FROM autos_variables WHERE workspace_id = ? AND var_key = ? LIMIT 1',
+      ).bind(auth.session.workspaceId, key).first();
+      if (!existing) {
+        const cntRow = await env.DB.prepare(
+          'SELECT COUNT(*) AS cnt FROM autos_variables WHERE workspace_id = ?',
+        ).bind(auth.session.workspaceId).first();
+        if (Number(cntRow?.cnt || 0) >= MAX_VARIABLES_PER_WORKSPACE) {
+          return json({ error: `Workspace đã đạt giới hạn ${MAX_VARIABLES_PER_WORKSPACE} biến môi trường.` }, 409);
+        }
+      }
+      const nowSec = Math.floor(Date.now() / 1000);
+      await env.DB.prepare(`INSERT INTO autos_variables (workspace_id, var_key, var_value, description, updated_by, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(workspace_id, var_key) DO UPDATE SET
+          var_value = excluded.var_value,
+          description = excluded.description,
+          updated_by = excluded.updated_by,
+          updated_at = excluded.updated_at`)
+        .bind(auth.session.workspaceId, key, value, description, auth.session.email, nowSec).run();
+      trackUsage(ctx, env, auth.session.workspaceId, startMs, 1, 1);
+      return json({
+        ok: true,
+        variable: { key, value, description, updatedBy: auth.session.email, updatedAt: nowSec },
+      });
+    }
+    if (request.method === 'DELETE') {
+      const auth = await requireSession(request, env, { write: true });
+      if (auth.error) return auth.error;
+      await env.DB.prepare('DELETE FROM autos_variables WHERE workspace_id = ? AND var_key = ?')
+        .bind(auth.session.workspaceId, key).run();
+      trackUsage(ctx, env, auth.session.workspaceId, startMs, 1, 1);
+      return json({ ok: true, deleted: true });
+    }
+  }
+
+  // --- Connections / Credentials (AES-256-GCM encrypted at rest; secrets never returned to UI) ---
+  if (path === '/api/connections' && request.method === 'GET') {
+    const auth = await requireSession(request, env);
+    if (auth.error) return auth.error;
+    const secret = env.AUTOS_ENCRYPTION_KEY || env.AUTOS_SESSION_SECRET;
+    const [res, flowsRes] = await Promise.all([
+      env.DB.prepare(
+        'SELECT id, name, kind, config_encrypted, config_iv, created_by, created_at, updated_at FROM autos_connections WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 50',
+      ).bind(auth.session.workspaceId).all(),
+      env.DB.prepare(
+        'SELECT id, steps_json FROM autos_flows WHERE workspace_id = ? LIMIT 100',
+      ).bind(auth.session.workspaceId).all(),
+    ]);
+    const flowSteps = (flowsRes?.results || []).map(f => String(f.steps_json || ''));
+    const connections = [];
+    for (const r of res?.results || []) {
+      let meta = { host: '', model: '', clientEmail: '', spreadsheetId: '', chatId: '', hasSecret: false };
+      if (r.config_encrypted && r.config_iv) {
+        try {
+          const dec = await decryptJson(r.config_encrypted, r.config_iv, secret);
+          meta = extractSafeConnectionMeta(r.kind, dec);
+        } catch {
+          // Ignore decryption issues for legacy entries
+        }
+      }
+      const usedByCount = flowSteps.filter(raw => raw.includes(r.id)).length;
+      connections.push({
+        id: r.id,
+        name: r.name,
+        kind: r.kind,
+        meta,
+        usedByCount,
+        createdBy: r.created_by,
+        createdAt: Number(r.created_at || 0),
+        updatedAt: Number(r.updated_at || 0),
+      });
+    }
+    return json({ connections });
   }
   if (path === '/api/connections' && request.method === 'POST') {
     const auth = await requireSession(request, env, { write: true });
@@ -667,15 +807,120 @@ export async function handleRequest(request, env, ctx) {
       (workspace_id, id, name, kind, config_encrypted, config_iv, created_by, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .bind(auth.session.workspaceId, id, name, kind, enc.ciphertext, enc.iv, auth.session.email, nowSec, nowSec).run();
-    return json({ ok: true, connection: { id, name, kind, createdBy: auth.session.email, createdAt: nowSec } }, 201);
+    return json({
+      ok: true,
+      connection: {
+        id, name, kind,
+        meta: extractSafeConnectionMeta(kind, secretPayload),
+        usedByCount: 0,
+        createdBy: auth.session.email,
+        createdAt: nowSec,
+        updatedAt: nowSec,
+      },
+    }, 201);
   }
-  const connMatch = /^\/api\/connections\/([^/]+)$/.exec(path);
-  if (connMatch && request.method === 'DELETE') {
+  const connTestMatch = /^\/api\/connections\/([^/]+)\/test$/.exec(path);
+  if (connTestMatch && request.method === 'POST') {
     const auth = await requireSession(request, env, { write: true });
     if (auth.error) return auth.error;
-    await env.DB.prepare('DELETE FROM autos_connections WHERE workspace_id = ? AND id = ?')
-      .bind(auth.session.workspaceId, decodeURIComponent(connMatch[1])).run();
-    return json({ ok: true, deleted: true });
+    const id = decodeURIComponent(connTestMatch[1]);
+    const row = await env.DB.prepare(
+      'SELECT id, name, kind, config_encrypted, config_iv FROM autos_connections WHERE workspace_id = ? AND id = ? LIMIT 1',
+    ).bind(auth.session.workspaceId, id).first();
+    if (!row) return json({ error: 'Không tìm thấy kết nối.' }, 404);
+    const t0 = Date.now();
+    const secret = env.AUTOS_ENCRYPTION_KEY || env.AUTOS_SESSION_SECRET;
+    try {
+      const cfg = await decryptJson(row.config_encrypted, row.config_iv, secret);
+      let message = 'Cấu hình hợp lệ và giải mã AES-256-GCM thành công.';
+      if (row.kind === 'google_sheets') {
+        if (!cfg.clientEmail || !cfg.privateKeyPem) throw new Error('Thiếu Service Account Email hoặc Private Key PEM.');
+        await crypto.subtle.importKey(
+          'pkcs8',
+          pemToPkcs8Bytes(cfg.privateKeyPem),
+          { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+          false,
+          ['sign'],
+        );
+        message = `Khóa RS256 Google Sheets hợp lệ (${cfg.clientEmail}).`;
+      } else if (row.kind === 'ai_gemini' || row.kind === 'ai_openai') {
+        if (!cfg.apiKey && !cfg.bearerToken) throw new Error('Thiếu API Key.');
+        if (cfg.url) {
+          const safe = isSafeExternalUrl(cfg.url);
+          if (!safe.ok) throw new Error(safe.reason);
+        }
+        message = `Kết nối AI ${row.kind === 'ai_gemini' ? 'Gemini' : 'OpenAI'} hợp lệ${cfg.model ? ` (${cfg.model})` : ''}.`;
+      } else {
+        const safe = isSafeExternalUrl(cfg.url || '');
+        if (!safe.ok) throw new Error(safe.reason);
+        if (row.kind === 'telegram' && !cfg.chatId) throw new Error('Thiếu Telegram Chat ID.');
+        message = `URL HTTPS hợp lệ (${new URL(safe.url).hostname}), bảo vệ SSRF đạt chuẩn.`;
+      }
+      return json({ ok: true, message, latencyMs: Math.max(1, Date.now() - t0) });
+    } catch (err) {
+      return json({ ok: false, error: err?.message || 'Kiểm tra kết nối thất bại.', latencyMs: Math.max(1, Date.now() - t0) }, 400);
+    }
+  }
+  const connMatch = /^\/api\/connections\/([^/]+)$/.exec(path);
+  if (connMatch) {
+    const id = decodeURIComponent(connMatch[1]);
+    if (request.method === 'PUT') {
+      const auth = await requireSession(request, env, { write: true });
+      if (auth.error) return auth.error;
+      const existing = await env.DB.prepare(
+        'SELECT id, name, kind, config_encrypted, config_iv, created_by, created_at FROM autos_connections WHERE workspace_id = ? AND id = ? LIMIT 1',
+      ).bind(auth.session.workspaceId, id).first();
+      if (!existing) return json({ error: 'Không tìm thấy kết nối.' }, 404);
+      const body = await readJson(request);
+      const name = String(body.name ?? existing.name).trim().slice(0, 120);
+      if (!name) return json({ error: 'Tên kết nối không được để trống.' }, 400);
+      const secret = env.AUTOS_ENCRYPTION_KEY || env.AUTOS_SESSION_SECRET;
+      const prevCfg = await decryptJson(existing.config_encrypted, existing.config_iv, secret).catch(() => ({}));
+      const rawUrl = body.url !== undefined ? String(body.url || '').trim() : String(prevCfg.url || '');
+      const isUrlOptional = existing.kind === 'google_sheets' || existing.kind === 'ai_gemini' || existing.kind === 'ai_openai';
+      if (!isUrlOptional && !rawUrl) return json({ error: 'Vui lòng nhập URL HTTPS.' }, 400);
+      let safeUrl = '';
+      if (rawUrl) {
+        const safe = isSafeExternalUrl(rawUrl);
+        if (!safe.ok) return json({ error: safe.reason }, 400);
+        safeUrl = safe.url;
+      }
+      // Blank secret fields intentionally preserve the previously encrypted secret.
+      const merged = {
+        url: safeUrl,
+        bearerToken: String(body.bearerToken || '').trim() || String(prevCfg.bearerToken || ''),
+        chatId: body.chatId !== undefined ? String(body.chatId || '').trim() : String(prevCfg.chatId || ''),
+        apiKey: String(body.apiKey || '').trim() || String(prevCfg.apiKey || ''),
+        model: body.model !== undefined ? String(body.model || '').trim() : String(prevCfg.model || ''),
+        clientEmail: body.clientEmail !== undefined ? String(body.clientEmail || '').trim() : String(prevCfg.clientEmail || ''),
+        privateKeyPem: String(body.privateKeyPem || '').trim() || String(prevCfg.privateKeyPem || ''),
+        spreadsheetId: body.spreadsheetId !== undefined ? String(body.spreadsheetId || '').trim() : String(prevCfg.spreadsheetId || ''),
+      };
+      const enc = await encryptJson(merged, secret);
+      const nowSec = Math.floor(Date.now() / 1000);
+      await env.DB.prepare(
+        'UPDATE autos_connections SET name = ?, config_encrypted = ?, config_iv = ?, updated_at = ? WHERE workspace_id = ? AND id = ?',
+      ).bind(name, enc.ciphertext, enc.iv, nowSec, auth.session.workspaceId, id).run();
+      return json({
+        ok: true,
+        connection: {
+          id,
+          name,
+          kind: existing.kind,
+          meta: extractSafeConnectionMeta(existing.kind, merged),
+          createdBy: existing.created_by,
+          createdAt: Number(existing.created_at || 0),
+          updatedAt: nowSec,
+        },
+      });
+    }
+    if (request.method === 'DELETE') {
+      const auth = await requireSession(request, env, { write: true });
+      if (auth.error) return auth.error;
+      await env.DB.prepare('DELETE FROM autos_connections WHERE workspace_id = ? AND id = ?')
+        .bind(auth.session.workspaceId, id).run();
+      return json({ ok: true, deleted: true });
+    }
   }
 
   if (path.startsWith('/api/')) return json({ error: 'Not found' }, 404);

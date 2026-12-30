@@ -259,13 +259,19 @@ const TRIGGER_LABELS = {
 
 const state = {
   me: null,
-  activeView: 'scenarios',
-  limits: { maxActiveFlows: 20, maxStepsPerFlow: 0, maxRunsPerDay: 1000, logRetentionDays: 7, maxDatastoreKeys: 500 },
-  metrics: { activeFlows: 0, totalFlows: 0, runsToday: 0, connections: 0 },
+  activeView: 'overview',
+  overviewTab: 'workflows',
+  wfPage: 1,
+  wfPageSize: 15,
+  editingConnId: null,
+  editingVarKey: null,
+  limits: { maxActiveFlows: 20, maxStepsPerFlow: 0, maxRunsPerDay: 1000, logRetentionDays: 7, maxDatastoreKeys: 500, maxVariables: 100 },
+  metrics: { activeFlows: 0, totalFlows: 0, runsToday: 0, connections: 0, variablesCount: 0, totalRuns7d: 0, failedRuns7d: 0, failureRate: 0, avgDurationMs: 0 },
   templates: [],
   templateFilter: 'all',
   flows: [],
   connections: [],
+  variables: [],
   runs: [],
   runsFlowFilter: '',
   datastore: [],
@@ -472,27 +478,49 @@ function nextEdgeId(graph) {
   return `ed${max + 1}`;
 }
 
-// --- Navigation between Studio Views ---
-function switchView(view) {
+// --- Navigation between Studio Views & n8n Overview Tabs ---
+function switchView(view, ovTab = null) {
   state.activeView = view;
-  const views = ['scenarios', 'editor', 'templates', 'connections', 'webhooks', 'datastore', 'runs', 'overview'];
+  if (ovTab) state.overviewTab = ovTab;
+  const views = ['overview', 'editor', 'templates', 'webhooks'];
   views.forEach(v => {
     const sec = document.getElementById(`view-${v}`);
     if (sec) sec.hidden = v !== view;
   });
   document.querySelectorAll('#rail-nav .rail-item').forEach(btn => {
-    const active = btn.dataset.view === view || (view === 'editor' && btn.dataset.view === 'scenarios');
+    const nav = btn.dataset.nav || '';
+    const active = (view === 'overview' && nav === `overview:${state.overviewTab}`)
+      || (view === 'editor' && nav === 'overview:workflows')
+      || (nav === view);
     btn.classList.toggle('is-active', active);
   });
   closeAppPicker();
-  if (view === 'scenarios') renderScenariosView();
+  if (view === 'overview') {
+    switchOverviewTab(state.overviewTab);
+    renderOverviewKpis();
+  }
   if (view === 'templates') renderTemplatesView();
-  if (view === 'connections') loadConnections();
   if (view === 'webhooks') renderWebhooksView();
-  if (view === 'datastore') loadDatastore();
-  if (view === 'runs') loadRuns();
-  if (view === 'overview') renderOverviewView();
   if (view === 'editor') renderEditor();
+}
+
+function switchOverviewTab(tab) {
+  state.overviewTab = tab;
+  document.querySelectorAll('.ov-tab').forEach(b => b.classList.toggle('is-active', b.dataset.ovTab === tab));
+  ['workflows', 'credentials', 'executions', 'variables', 'datastore'].forEach(t => {
+    const p = document.getElementById(`ov-panel-${t}`);
+    if (p) p.hidden = t !== tab;
+  });
+  document.querySelectorAll('#rail-nav .rail-item').forEach(btn => {
+    if (state.activeView === 'overview') {
+      btn.classList.toggle('is-active', btn.dataset.nav === `overview:${tab}`);
+    }
+  });
+  if (tab === 'workflows') renderWorkflowsTab();
+  if (tab === 'credentials') loadConnections();
+  if (tab === 'executions') loadRuns();
+  if (tab === 'variables') loadVariables();
+  if (tab === 'datastore') loadDatastore();
 }
 
 function openFlowInEditor(flow) {
@@ -537,10 +565,11 @@ async function loadOverview() {
   const data = await api('/api/overview');
   state.limits = data.limits || state.limits;
   state.metrics = data.metrics || state.metrics;
-  const sub = document.getElementById('scenarios-subtitle');
-  if (sub && data.workspaceSlug) sub.textContent = `Workspace autos-${data.workspaceSlug}.cybersma.org · Kéo-thả kiểu Make.com`;
-  const ovLabel = document.getElementById('overview-workspace-label');
-  if (ovLabel && data.workspaceSlug) ovLabel.textContent = `Tài nguyên của autos-${data.workspaceSlug}.cybersma.org`;
+  const sub = document.getElementById('overview-subtitle');
+  if (sub && data.workspaceSlug) {
+    sub.textContent = `Workspace autos-${data.workspaceSlug}.cybersma.org · Tất cả quy trình, kết nối, nhật ký chạy và biến dùng chung.`;
+  }
+  renderOverviewKpis();
 }
 
 async function loadFlows() {
@@ -551,7 +580,13 @@ async function loadFlows() {
 async function loadConnections() {
   const data = await api('/api/connections');
   state.connections = data.connections || [];
-  renderConnectionsView();
+  renderCredentialsTab();
+}
+
+async function loadVariables() {
+  const data = await api('/api/variables');
+  state.variables = data.variables || [];
+  renderVariablesTab();
 }
 
 async function loadDatastore() {
@@ -567,21 +602,34 @@ async function loadRuns() {
   renderRunsView();
 }
 
-// --- View Renderers ---
-function renderMetricsCards(targetId) {
-  const box = document.getElementById(targetId);
+// --- View Renderers (n8n-Style Unified Overview) ---
+function formatDurationSec(ms) {
+  const val = Number(ms || 0);
+  if (val <= 0) return '—';
+  if (val < 1000) return `${val} ms`;
+  return `${(val / 1000).toFixed(2)}s`;
+}
+
+function renderOverviewKpis() {
+  const box = document.getElementById('overview-kpis');
   if (!box) return;
-  const card = (label, value) => {
-    const m = el('div', 'metric-card');
-    m.append(el('small', '', label), el('strong', '', value));
-    return m;
+  const m = state.metrics || {};
+  const lim = state.limits || {};
+  const failRate = Number(m.failureRate || 0);
+  const cell = (label, value, subText = '', subCls = '') => {
+    const c = el('div', 'kpi-cell');
+    const row = el('div', 'kpi-val-row');
+    row.append(el('strong', '', value));
+    if (subText) row.append(el('span', `kpi-sub ${subCls}`, subText));
+    c.append(el('small', '', label), row);
+    return c;
   };
   box.replaceChildren(
-    card('Quy trình đang bật', `${state.metrics.activeFlows} / ${state.limits.maxActiveFlows}`),
-    card('Lượt chạy hôm nay', `${state.metrics.runsToday} / ${state.limits.maxRunsPerDay.toLocaleString('vi-VN')}`),
-    card('Module / quy trình', 'Không giới hạn'),
-    card('Lưu nhật ký', `${state.limits.logRetentionDays} ngày`),
-    card('Kết nối mã hóa', `${state.metrics.connections}`),
+    cell('Lượt chạy (7 ngày)', String(m.totalRuns7d ?? 0), `Hôm nay ${m.runsToday ?? 0}/${(lim.maxRunsPerDay ?? 1000).toLocaleString('vi-VN')}`),
+    cell('Lượt chạy lỗi (7 ngày)', String(m.failedRuns7d ?? 0), (m.failedRuns7d ?? 0) === 0 ? 'Ổn định' : 'Cần kiểm tra', (m.failedRuns7d ?? 0) === 0 ? 'ok' : 'err'),
+    cell('Tỷ lệ lỗi', `${failRate}%`, failRate === 0 ? '0 lỗi' : (failRate > 10 ? 'Cao' : 'Thấp'), failRate === 0 ? 'ok' : (failRate > 10 ? 'err' : '')),
+    cell('Quy trình đang bật', `${m.activeFlows ?? 0}`, `/ ${lim.maxActiveFlows ?? 20} · ${m.connections ?? 0} kết nối`),
+    cell('Thời gian chạy TB', formatDurationSec(m.avgDurationMs), `${m.variablesCount ?? 0} biến dùng chung`),
   );
 }
 
@@ -599,64 +647,321 @@ function renderAppStrip(nodes) {
   return strip;
 }
 
-function renderScenariosView() {
-  renderMetricsCards('scenarios-metrics');
-  const list = document.getElementById('scenario-list');
-  const q = String(document.getElementById('scenario-search')?.value || '').trim().toLowerCase();
-  const filtered = state.flows.filter(f => !q || `${f.name} ${f.flowCode} ${f.description}`.toLowerCase().includes(q));
-  if (!filtered.length) {
+function renderWorkflowsTab() {
+  const host = document.getElementById('wf-rows');
+  const pag = document.getElementById('wf-pagination');
+  if (!host) return;
+  const q = String(document.getElementById('wf-search')?.value || '').trim().toLowerCase();
+  const filt = document.getElementById('wf-filter')?.value || 'all';
+  const sort = document.getElementById('wf-sort')?.value || 'updated';
+
+  let items = state.flows.filter(f => {
+    if (q && !`${f.name} ${f.flowCode} ${f.description}`.toLowerCase().includes(q)) return false;
+    if (filt === 'enabled') return f.enabled;
+    if (filt === 'disabled') return !f.enabled;
+    if (filt === 'webhook') return f.triggerType === 'webhook';
+    if (filt === 'schedule') return f.triggerType === 'schedule';
+    return true;
+  });
+
+  if (sort === 'name') items = [...items].sort((a, b) => a.name.localeCompare(b.name, 'vi'));
+  else if (sort === 'runs') items = [...items].sort((a, b) => (b.runCount || 0) - (a.runCount || 0));
+  else items = [...items].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+
+  const total = items.length;
+  const totalPages = Math.max(1, Math.ceil(total / state.wfPageSize));
+  if (state.wfPage > totalPages) state.wfPage = totalPages;
+  const slice = items.slice((state.wfPage - 1) * state.wfPageSize, state.wfPage * state.wfPageSize);
+
+  if (!slice.length) {
     const empty = el('div', 'panel-card');
-    empty.append(el('p', 'muted', q ? 'Không tìm thấy quy trình phù hợp.' : 'Chưa có quy trình nào. Bấm "+ Tạo quy trình" hoặc "Dùng mẫu" để bắt đầu!'));
-    list.replaceChildren(empty);
+    empty.append(el('p', 'muted', q || filt !== 'all' ? 'Không có quy trình phù hợp bộ lọc.' : 'Chưa có quy trình nào. Bấm "+ Tạo quy trình" hoặc "Dùng mẫu" để bắt đầu!'));
+    host.replaceChildren(empty);
+    pag.replaceChildren();
     return;
   }
-  list.replaceChildren(...filtered.map(f => {
-    const card = el('div', 'scenario-card');
-    const top = el('div', 'scenario-card-top');
-    const titleWrap = el('div');
-    const badges = el('div', 'badges');
-    badges.style.marginBottom = '6px';
-    badges.append(el('span', 'badge info', f.flowCode), el('span', 'badge', triggerSummaryText(f)));
-    if (f.lastStatus) badges.append(statusBadge(f.lastStatus));
-    titleWrap.append(badges, el('div', 'scenario-card-title', f.name));
 
-    // Toggle switch inside card (stops click from opening editor)
-    const swWrap = el('label', 'switch-wrap');
-    swWrap.title = 'Bật / Tắt';
-    swWrap.addEventListener('click', ev => ev.stopPropagation());
-    const swInput = el('input');
-    swInput.type = 'checkbox';
-    swInput.checked = Boolean(f.enabled);
-    swInput.disabled = !state.me?.canEdit;
-    swInput.addEventListener('change', async () => {
+  host.replaceChildren(...slice.map(f => {
+    const row = el('div', 'n8n-row is-clickable');
+    const nodes = f.graph?.nodes || f.steps || [];
+
+    const main = el('div', 'n8n-row-main');
+    const text = el('div', 'n8n-row-text');
+    const title = el('div', 'n8n-row-title');
+    title.append(el('span', '', f.name), el('span', 'badge info', f.flowCode));
+    const meta = el('div', 'n8n-row-meta');
+    meta.append(
+      el('span', '', `Cập nhật ${formatDate(f.updatedAt)} | Tạo ${formatDate(f.createdAt)}`),
+      el('span', '', `· ${f.runCount} lượt chạy`),
+    );
+    if (f.lastStatus) meta.append(statusBadge(f.lastStatus));
+    text.append(title, meta);
+    main.append(text);
+
+    const right = el('div', 'n8n-row-right');
+    right.append(renderAppStrip(nodes));
+    right.append(el('span', 'pill-chip', `${nodes.length} module`));
+    right.append(el('span', 'pill-chip', triggerSummaryText(f)));
+
+    const statusChip = el('button', `pill-chip ${f.enabled ? 'ok' : 'off'}`);
+    statusChip.type = 'button';
+    statusChip.disabled = !state.me?.canEdit;
+    statusChip.title = f.enabled ? 'Bấm để tạm tắt' : 'Bấm để bật';
+    statusChip.append(el('span', 'status-dot'), el('span', '', f.enabled ? 'Đang bật' : 'Tạm tắt'));
+    statusChip.addEventListener('click', async ev => {
+      ev.stopPropagation();
       try {
         const res = await api(`/api/flows/${encodeURIComponent(f.id)}/toggle`, {
           method: 'POST',
-          body: JSON.stringify({ enabled: swInput.checked }),
+          body: JSON.stringify({ enabled: !f.enabled }),
         });
         f.enabled = res.enabled;
         toast(res.enabled ? `Đã bật "${f.name}".` : `Đã tạm tắt "${f.name}".`);
         await loadOverview();
-        renderMetricsCards('scenarios-metrics');
-      } catch (err) {
-        swInput.checked = !swInput.checked;
-        toast(err.message);
-      }
+        renderWorkflowsTab();
+      } catch (err) { toast(err.message); }
     });
-    const swTrack = el('span', 'switch-track');
-    swTrack.append(el('span', 'switch-thumb'));
-    swWrap.append(swInput, swTrack);
-    top.append(titleWrap, swWrap);
+    right.append(statusChip);
 
-    const nodes = f.graph?.nodes || f.steps || [];
-    const foot = el('div', 'scenario-card-foot');
-    foot.append(
-      el('span', '', `${nodes.length} module · ${f.runCount} lượt chạy`),
-      el('span', '', f.lastRunAt ? formatDate(f.lastRunAt) : 'Chưa chạy lần nào'),
-    );
-    card.append(top, el('div', 'scenario-card-desc', f.description || ''), renderAppStrip(nodes), foot);
-    card.addEventListener('click', () => openFlowInEditor(f));
-    return card;
+    if (state.me?.canEdit) {
+      const delBtn = el('button', 'icon-btn danger');
+      delBtn.type = 'button';
+      delBtn.title = 'Xóa quy trình';
+      delBtn.append(makeIcon('trash', 15));
+      delBtn.addEventListener('click', async ev => {
+        ev.stopPropagation();
+        const ok = await showConfirmDialog({
+          title: 'Xóa quy trình?',
+          message: `Quy trình "${f.name}" cùng toàn bộ lịch sử chạy sẽ bị xóa vĩnh viễn.`,
+          confirmLabel: 'Xóa quy trình',
+          cancelLabel: 'Hủy',
+          danger: true,
+        });
+        if (!ok) return;
+        await api(`/api/flows/${encodeURIComponent(f.id)}`, { method: 'DELETE' });
+        toast('Đã xóa quy trình.');
+        await Promise.all([loadOverview(), loadFlows()]);
+        renderWorkflowsTab();
+      });
+      right.append(delBtn);
+    }
+
+    row.append(main, right);
+    row.addEventListener('click', () => openFlowInEditor(f));
+    return row;
+  }));
+
+  // Pagination footer
+  const prevBtn = el('button', 'page-num-btn', '‹'); prevBtn.type = 'button'; prevBtn.disabled = state.wfPage <= 1;
+  prevBtn.addEventListener('click', () => { state.wfPage -= 1; renderWorkflowsTab(); });
+  const nextBtn = el('button', 'page-num-btn', '›'); nextBtn.type = 'button'; nextBtn.disabled = state.wfPage >= totalPages;
+  nextBtn.addEventListener('click', () => { state.wfPage += 1; renderWorkflowsTab(); });
+  pag.replaceChildren(
+    el('span', '', `Tổng ${total}`),
+    prevBtn,
+    el('button', 'page-num-btn is-active', String(state.wfPage)),
+    el('span', '', `/ ${totalPages}`),
+    nextBtn,
+  );
+}
+
+function credVisual(kind) {
+  if (kind === 'google_sheets') return { color: '#0f9d58', icon: 'sheets', label: 'Google Sheets' };
+  if (kind === 'ai_gemini') return { color: '#db2777', icon: 'sparkles', label: 'Gemini AI' };
+  if (kind === 'ai_openai') return { color: '#db2777', icon: 'sparkles', label: 'OpenAI' };
+  if (kind === 'teams') return { color: '#2563eb', icon: 'chat', label: 'MS Teams' };
+  if (kind === 'slack') return { color: '#4a154b', icon: 'chat', label: 'Slack' };
+  if (kind === 'discord') return { color: '#5865f2', icon: 'chat', label: 'Discord' };
+  if (kind === 'telegram') return { color: '#0284c7', icon: 'chat', label: 'Telegram' };
+  if (kind === 'n8n') return { color: '#ea580c', icon: 'webhooks', label: 'n8n' };
+  return { color: '#0369a1', icon: 'globe', label: 'HTTP / REST' };
+}
+
+function openCredDialog(conn = null) {
+  state.editingConnId = conn?.id || null;
+  const dialog = document.getElementById('cred-dialog');
+  document.getElementById('cred-dialog-title').textContent = conn ? `Chỉnh sửa kết nối: ${conn.name}` : 'Thêm kết nối mới';
+  document.getElementById('cred-name-input').value = conn?.name || '';
+  const kindSel = document.getElementById('cred-kind-select');
+  kindSel.value = conn?.kind || 'teams';
+  kindSel.disabled = Boolean(conn);
+
+  document.getElementById('cred-field-url').value = conn?.meta?.host ? `https://${conn.meta.host}` : '';
+  document.getElementById('cred-field-token').value = '';
+  document.getElementById('cred-field-chat').value = conn?.meta?.chatId || '';
+  document.getElementById('cred-field-apikey').value = '';
+  document.getElementById('cred-field-model').value = conn?.meta?.model || '';
+  document.getElementById('cred-field-email').value = conn?.meta?.clientEmail || '';
+  document.getElementById('cred-field-pem').value = '';
+  document.getElementById('cred-field-sheet').value = conn?.meta?.spreadsheetId || '';
+
+  const keepNote = conn ? '(để trống để giữ nguyên khóa cũ)' : '';
+  document.getElementById('cred-token-hint').textContent = conn ? keepNote : '(tùy chọn)';
+  document.getElementById('cred-apikey-hint').textContent = conn ? keepNote : '(bắt buộc khi tạo mới)';
+  document.getElementById('cred-pem-hint').textContent = conn ? keepNote : '(bắt buộc khi tạo mới)';
+
+  syncCredDialogFields();
+  dialog.showModal();
+  document.getElementById('cred-name-input').focus();
+}
+
+function syncCredDialogFields() {
+  const kind = document.getElementById('cred-kind-select')?.value || 'teams';
+  const isSheets = kind === 'google_sheets';
+  const isAi = kind === 'ai_gemini' || kind === 'ai_openai';
+  document.getElementById('cred-wrap-url').hidden = isSheets || kind === 'ai_gemini';
+  document.getElementById('cred-field-url').required = !isSheets && !isAi && !state.editingConnId;
+  document.getElementById('cred-wrap-token').hidden = isSheets || isAi;
+  document.getElementById('cred-wrap-chat').hidden = kind !== 'telegram';
+  document.getElementById('cred-wrap-apikey').hidden = !isAi;
+  document.getElementById('cred-wrap-model').hidden = !isAi;
+  document.getElementById('cred-wrap-email').hidden = !isSheets;
+  document.getElementById('cred-wrap-pem').hidden = !isSheets;
+  document.getElementById('cred-wrap-sheet').hidden = !isSheets;
+}
+
+function renderCredentialsTab() {
+  const host = document.getElementById('cred-rows');
+  if (!host) return;
+  const q = String(document.getElementById('cred-search')?.value || '').trim().toLowerCase();
+  const filt = document.getElementById('cred-filter')?.value || 'all';
+  const items = state.connections.filter(c => {
+    if (filt !== 'all' && c.kind !== filt) return false;
+    if (q && !`${c.name} ${c.kind} ${c.meta?.host || ''} ${c.meta?.clientEmail || ''} ${c.meta?.model || ''}`.toLowerCase().includes(q)) return false;
+    return true;
+  });
+  if (!items.length) {
+    const empty = el('div', 'panel-card');
+    empty.append(el('p', 'muted', q || filt !== 'all' ? 'Không có kết nối phù hợp.' : 'Chưa có kết nối nào. Bấm "+ Thêm kết nối" để lưu Webhook, Google Sheets hoặc AI API Key.'));
+    host.replaceChildren(empty);
+    return;
+  }
+
+  host.replaceChildren(...items.map(c => {
+    const vis = credVisual(c.kind);
+    const row = el('div', 'n8n-row');
+    const main = el('div', 'n8n-row-main');
+    const iconDot = el('span', 'picker-app-icon');
+    iconDot.style.width = '36px'; iconDot.style.height = '36px'; iconDot.style.background = vis.color;
+    iconDot.append(makeIcon(vis.icon, 18));
+    const text = el('div', 'n8n-row-text');
+    const title = el('div', 'n8n-row-title');
+    title.append(el('span', '', c.name), el('span', 'badge', vis.label));
+    if (c.meta?.hasSecret) title.append(el('span', 'badge ok', 'AES-256-GCM'));
+    const metaParts = [];
+    if (c.meta?.host) metaParts.push(c.meta.host);
+    if (c.meta?.model) metaParts.push(`Model: ${c.meta.model}`);
+    if (c.meta?.clientEmail) metaParts.push(c.meta.clientEmail);
+    if (c.meta?.chatId) metaParts.push(`Chat: ${c.meta.chatId}`);
+    metaParts.push(`Cập nhật ${formatDate(c.updatedAt || c.createdAt)}`);
+    text.append(title, el('div', 'n8n-row-meta', metaParts.join(' · ')));
+    main.append(iconDot, text);
+
+    const right = el('div', 'n8n-row-right');
+    right.append(el('span', `pill-chip ${c.usedByCount > 0 ? 'brand' : 'off'}`, `${c.usedByCount || 0} quy trình`));
+    if (state.me?.canEdit) {
+      const testBtn = el('button', 'btn-ghost btn-sm', 'Kiểm tra');
+      testBtn.type = 'button';
+      testBtn.addEventListener('click', async () => {
+        testBtn.disabled = true;
+        try {
+          const res = await api(`/api/connections/${encodeURIComponent(c.id)}/test`, { method: 'POST' });
+          toast(`✓ ${res.message} (${res.latencyMs} ms)`);
+        } catch (err) { toast(`✗ ${err.message}`); }
+        finally { testBtn.disabled = false; }
+      });
+      const editBtn = el('button', 'btn-ghost btn-sm', 'Sửa');
+      editBtn.type = 'button';
+      editBtn.addEventListener('click', () => openCredDialog(c));
+      const delBtn = el('button', 'btn-danger btn-sm', 'Xóa');
+      delBtn.type = 'button';
+      delBtn.addEventListener('click', async () => {
+        const warnUsed = c.usedByCount > 0 ? ` Lưu ý: ${c.usedByCount} quy trình đang tham chiếu kết nối này.` : '';
+        const ok = await showConfirmDialog({
+          title: 'Xóa kết nối?',
+          message: `Kết nối "${c.name}" sẽ bị xóa vĩnh viễn.${warnUsed}`,
+          confirmLabel: 'Xóa kết nối',
+          cancelLabel: 'Hủy',
+          danger: true,
+        });
+        if (!ok) return;
+        await api(`/api/connections/${encodeURIComponent(c.id)}`, { method: 'DELETE' });
+        toast('Đã xóa kết nối.');
+        await Promise.all([loadConnections(), loadOverview()]);
+      });
+      right.append(testBtn, editBtn, delBtn);
+    }
+    row.append(main, right);
+    return row;
+  }));
+}
+
+function openVarDialog(variable = null) {
+  state.editingVarKey = variable?.key || null;
+  const dialog = document.getElementById('var-dialog');
+  document.getElementById('var-dialog-title').textContent = variable ? `Sửa biến: ${variable.key}` : 'Thêm biến môi trường';
+  const keyInp = document.getElementById('var-key-input');
+  keyInp.value = variable?.key || '';
+  keyInp.disabled = Boolean(variable);
+  document.getElementById('var-value-input').value = variable?.value ?? '';
+  document.getElementById('var-desc-input').value = variable?.description || '';
+  dialog.showModal();
+  (variable ? document.getElementById('var-value-input') : keyInp).focus();
+}
+
+function renderVariablesTab() {
+  const host = document.getElementById('var-rows');
+  if (!host) return;
+  const q = String(document.getElementById('var-search')?.value || '').trim().toLowerCase();
+  const items = state.variables.filter(v => !q || `${v.key} ${v.value} ${v.description}`.toLowerCase().includes(q));
+  if (!items.length) {
+    const empty = el('div', 'panel-card');
+    empty.append(el('p', 'muted', q ? 'Không tìm thấy biến phù hợp.' : 'Chưa có biến môi trường nào. Bấm "+ Thêm biến" để tạo biến dùng chung cho mọi quy trình.'));
+    host.replaceChildren(empty);
+    return;
+  }
+
+  host.replaceChildren(...items.map(v => {
+    const row = el('div', 'n8n-row');
+    const main = el('div', 'n8n-row-main');
+    const text = el('div', 'n8n-row-text');
+    const title = el('div', 'n8n-row-title');
+    const keyPill = el('button', 'var-key-pill', v.key);
+    keyPill.type = 'button';
+    keyPill.title = `Bấm để copy {{vars.${v.key}}}`;
+    keyPill.addEventListener('click', () => {
+      navigator.clipboard?.writeText(`{{vars.${v.key}}}`).catch(() => {});
+      toast(`Đã copy {{vars.${v.key}}}`);
+    });
+    title.append(keyPill, el('span', 'mono-code', v.value || '(trống)'));
+    const meta = el('div', 'n8n-row-meta', `${v.description || 'Không có mô tả'} · Cập nhật ${formatDate(v.updatedAt)}${v.updatedBy ? ` bởi ${v.updatedBy}` : ''}`);
+    text.append(title, meta);
+    main.append(text);
+
+    const right = el('div', 'n8n-row-right');
+    if (state.me?.canEdit) {
+      const editBtn = el('button', 'btn-ghost btn-sm', 'Sửa');
+      editBtn.type = 'button';
+      editBtn.addEventListener('click', () => openVarDialog(v));
+      const delBtn = el('button', 'btn-danger btn-sm', 'Xóa');
+      delBtn.type = 'button';
+      delBtn.addEventListener('click', async () => {
+        const ok = await showConfirmDialog({
+          title: 'Xóa biến môi trường?',
+          message: `Biến "${v.key}" ({{vars.${v.key}}}) sẽ bị xóa khỏi workspace.`,
+          confirmLabel: 'Xóa biến',
+          cancelLabel: 'Hủy',
+          danger: true,
+        });
+        if (!ok) return;
+        await api(`/api/variables/${encodeURIComponent(v.key)}`, { method: 'DELETE' });
+        toast('Đã xóa biến môi trường.');
+        await Promise.all([loadVariables(), loadOverview()]);
+      });
+      right.append(editBtn, delBtn);
+    }
+    row.append(main, right);
+    return row;
   }));
 }
 
@@ -700,39 +1005,6 @@ function renderTemplatesView() {
       });
     });
     return card;
-  }));
-}
-
-function renderConnectionsView() {
-  const host = document.getElementById('conn-list');
-  if (!state.connections.length) {
-    const empty = el('div', 'panel-card');
-    empty.append(el('p', 'muted', 'Chưa có kết nối nào được lưu. Thêm Webhook Teams/Slack, Google Sheets hoặc AI API Key ở form bên trên.'));
-    host.replaceChildren(empty);
-    return;
-  }
-  host.replaceChildren(...state.connections.map(c => {
-    const row = el('div', 'list-row');
-    const left = el('div', 'inline-row');
-    const iconDot = el('span', 'picker-app-icon');
-    iconDot.style.width = '32px'; iconDot.style.height = '32px';
-    iconDot.style.background = c.kind === 'google_sheets' ? '#0f9d58' : (c.kind.startsWith('ai_') ? '#db2777' : '#2563eb');
-    iconDot.append(makeIcon(c.kind === 'google_sheets' ? 'sheets' : (c.kind.startsWith('ai_') ? 'sparkles' : 'connections'), 16));
-    const info = el('div');
-    info.append(el('strong', '', c.name), el('div', 'muted', `${c.kind.toUpperCase()} · AES-256-GCM · ${formatDate(c.createdAt)}`));
-    left.append(iconDot, info);
-    row.append(left);
-    if (state.me?.canEdit) {
-      const del = el('button', 'btn-danger btn-sm', 'Xóa');
-      del.type = 'button';
-      del.addEventListener('click', async () => {
-        await api(`/api/connections/${encodeURIComponent(c.id)}`, { method: 'DELETE' });
-        toast('Đã xóa kết nối.');
-        await Promise.all([loadConnections(), loadOverview()]);
-      });
-      row.append(del);
-    }
-    return row;
   }));
 }
 
@@ -792,6 +1064,14 @@ function renderDatastoreView() {
       const del = el('button', 'btn-danger btn-sm', 'Xóa');
       del.type = 'button';
       del.addEventListener('click', async () => {
+        const ok = await showConfirmDialog({
+          title: 'Xóa khóa Data Store?',
+          message: `Khóa "${item.key}" sẽ bị xóa vĩnh viễn khỏi Kho biến.`,
+          confirmLabel: 'Xóa khóa',
+          cancelLabel: 'Hủy',
+          danger: true,
+        });
+        if (!ok) return;
         await api(`/api/datastore/${encodeURIComponent(item.key)}`, { method: 'DELETE' });
         toast('Đã xóa khóa.');
         await loadDatastore();
@@ -804,21 +1084,17 @@ function renderDatastoreView() {
 
 function renderRunsView() {
   const clearBtn = document.getElementById('clear-runs-filter-btn');
-  const sub = document.getElementById('runs-subtitle');
   if (clearBtn) clearBtn.hidden = !state.runsFlowFilter;
-  if (sub) {
-    sub.textContent = state.runsFlowFilter
-      ? `Đang lọc nhật ký của 1 quy trình (${state.runs.length} lượt gần nhất).`
-      : 'Hiển thị tối đa 100 lượt chạy gần nhất và kết quả từng module.';
-  }
+  const stFilter = document.getElementById('runs-status-filter')?.value || 'all';
+  const filtered = state.runs.filter(r => stFilter === 'all' || r.status === stFilter);
   const host = document.getElementById('runs-list');
-  if (!state.runs.length) {
+  if (!filtered.length) {
     const empty = el('div', 'panel-card');
-    empty.append(el('p', 'muted', 'Chưa có lượt chạy nào trong 7 ngày gần nhất.'));
+    empty.append(el('p', 'muted', stFilter === 'all' ? 'Chưa có lượt chạy nào trong 7 ngày gần nhất.' : 'Không có lượt chạy khớp trạng thái đã chọn.'));
     host.replaceChildren(empty);
     return;
   }
-  host.replaceChildren(...state.runs.map(r => {
+  host.replaceChildren(...filtered.map(r => {
     const card = el('div', 'run-card');
     const top = el('div', 'badges');
     top.append(statusBadge(r.status), el('strong', '', r.flowName || r.flowId), el('span', 'badge info', r.triggerSource), el('small', 'muted', `${r.durationMs} ms · ${formatDate(r.createdAt)}`));
@@ -828,21 +1104,6 @@ function renderRunsView() {
     (r.stepsLog || []).forEach(s => ul.append(el('li', '', `${s.nodeId || s.index + 1} (${s.name}): ${s.status} (${s.durationMs || 0} ms) — ${s.message}`)));
     card.append(ul);
     return card;
-  }));
-}
-
-function renderOverviewView() {
-  renderMetricsCards('overview-metrics');
-  const host = document.getElementById('overview-apps-grid');
-  host.replaceChildren(...APP_CATALOG.map(app => {
-    const tile = el('div', 'overview-app-tile');
-    const icon = el('span', 'picker-app-icon');
-    icon.style.background = app.color;
-    icon.append(makeIcon(app.icon, 18));
-    const info = el('div');
-    info.append(el('strong', '', app.name), el('small', '', `${app.modules.length} module`));
-    tile.append(icon, info);
-    return tile;
   }));
 }
 
@@ -1596,6 +1857,21 @@ function buildInputTreePane(graph, targetId, targetKind) {
     }));
   });
 
+  // 2.5 Workspace Variables (persistent {{vars.<KEY>}} available in every flow)
+  if (state.variables.length > 0) {
+    const varEntries = state.variables.map(v =>
+      buildJsonTreeNode(v.key, v.value, `vars.${v.key}`, { draggable: true, depth: 0 }),
+    );
+    scroll.append(mkGroup({
+      title: 'Biến môi trường (Variables)',
+      badgeText: 'VAR',
+      badgeCls: 'live',
+      dotColor: '#c25106',
+      iconName: 'braces',
+      entries: varEntries,
+    }));
+  }
+
   // 3. Context variables only when relevant to the branch
   const ctxEntries = [];
   if (up.hasIterator) {
@@ -2279,11 +2555,33 @@ function hydrateStaticIcons() {
 
 function bindEvents() {
   document.querySelectorAll('#rail-nav .rail-item').forEach(btn => {
-    btn.addEventListener('click', () => switchView(btn.dataset.view));
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.nav || 'overview:workflows';
+      if (target.startsWith('overview:')) {
+        switchView('overview', target.split(':')[1]);
+      } else {
+        switchView(target);
+      }
+    });
   });
-  document.getElementById('rail-home-btn').addEventListener('click', () => switchView('scenarios'));
+  document.querySelectorAll('.ov-tab').forEach(tab => {
+    tab.addEventListener('click', () => switchOverviewTab(tab.dataset.ovTab));
+  });
+  document.getElementById('rail-home-btn').addEventListener('click', () => switchView('overview', 'workflows'));
   document.getElementById('go-templates-btn').addEventListener('click', () => switchView('templates'));
-  document.getElementById('scenario-search').addEventListener('input', renderScenariosView);
+
+  // Overview filters & pagination
+  ['wf-search', 'wf-filter', 'wf-sort'].forEach(id => {
+    const elNode = document.getElementById(id);
+    if (elNode) elNode.addEventListener(id === 'wf-search' ? 'input' : 'change', () => { state.wfPage = 1; renderWorkflowsTab(); });
+  });
+  document.getElementById('cred-search')?.addEventListener('input', renderCredentialsTab);
+  document.getElementById('cred-filter')?.addEventListener('change', renderCredentialsTab);
+  document.getElementById('var-search')?.addEventListener('input', renderVariablesTab);
+  document.getElementById('runs-status-filter')?.addEventListener('change', renderRunsView);
+
+  document.getElementById('add-cred-btn')?.addEventListener('click', () => openCredDialog(null));
+  document.getElementById('add-var-btn')?.addEventListener('click', () => openVarDialog(null));
 
   const createNew = () => openFlowInEditor({
     name: 'Quy trình mới',
@@ -2298,7 +2596,7 @@ function bindEvents() {
   // Editor top pills
   document.getElementById('editor-back-btn').addEventListener('click', async () => {
     await Promise.all([loadOverview(), loadFlows()]);
-    switchView('scenarios');
+    switchView('overview', 'workflows');
   });
   document.getElementById('editor-name-input').addEventListener('input', ev => {
     if (!state.draftFlow) return;
@@ -2357,7 +2655,7 @@ function bindEvents() {
     state.selectedFlowId = null;
     toast('Đã xóa quy trình.');
     await Promise.all([loadOverview(), loadFlows()]);
-    switchView('scenarios');
+    switchView('overview', 'workflows');
   });
 
   // Canvas & Find popover
@@ -2442,7 +2740,7 @@ function bindEvents() {
   document.getElementById('editor-runs-btn').addEventListener('click', () => {
     if (!state.draftFlow?.id) return;
     state.runsFlowFilter = state.draftFlow.id;
-    switchView('runs');
+    switchView('overview', 'executions');
   });
   document.getElementById('dock-add-btn').addEventListener('click', () => {
     const src = state.selection?.kind === 'node' ? state.selection.id : null;
@@ -2472,12 +2770,11 @@ function bindEvents() {
     renderInspectorDrawer();
   });
 
-  // Other views
+  // Other views & dialogs
   document.getElementById('refresh-webhooks-btn').addEventListener('click', async () => { await loadFlows(); renderWebhooksView(); });
   document.getElementById('refresh-ds-btn').addEventListener('click', loadDatastore);
   document.getElementById('refresh-runs-btn').addEventListener('click', loadRuns);
   document.getElementById('clear-runs-filter-btn').addEventListener('click', () => { state.runsFlowFilter = ''; loadRuns(); });
-  document.getElementById('refresh-overview-btn').addEventListener('click', async () => { await loadOverview(); renderOverviewView(); });
 
   document.getElementById('ds-form').addEventListener('submit', async ev => {
     ev.preventDefault();
@@ -2495,47 +2792,60 @@ function bindEvents() {
     } catch (err) { toast(err.message); }
   });
 
-  const connKindSel = document.getElementById('conn-kind-select');
-  const syncConnFields = () => {
-    const kind = connKindSel?.value || 'teams';
-    const isSheets = kind === 'google_sheets';
-    const isAi = kind === 'ai_gemini' || kind === 'ai_openai';
-    document.getElementById('conn-field-url').hidden = isSheets || kind === 'ai_gemini';
-    document.getElementById('conn-field-url').required = !isSheets && !isAi;
-    document.getElementById('conn-field-token').hidden = isSheets || isAi;
-    document.getElementById('conn-field-chat').hidden = kind !== 'telegram';
-    document.getElementById('conn-field-apikey').hidden = !isAi;
-    document.getElementById('conn-field-model').hidden = !isAi;
-    document.getElementById('conn-field-email').hidden = !isSheets;
-    document.getElementById('conn-field-pem').hidden = !isSheets;
-    document.getElementById('conn-field-sheet').hidden = !isSheets;
-  };
-  connKindSel.addEventListener('change', syncConnFields);
-  syncConnFields();
-
-  document.getElementById('conn-form').addEventListener('submit', async ev => {
+  // Credentials Dialog
+  const credDialog = document.getElementById('cred-dialog');
+  document.getElementById('cred-kind-select').addEventListener('change', syncCredDialogFields);
+  document.getElementById('cred-dialog-close').addEventListener('click', () => credDialog.close());
+  document.getElementById('cred-cancel-btn').addEventListener('click', () => credDialog.close());
+  document.getElementById('cred-form').addEventListener('submit', async ev => {
     ev.preventDefault();
     const form = ev.currentTarget;
+    const payload = {
+      name: form.name.value,
+      kind: document.getElementById('cred-kind-select').value,
+      url: form.url.value,
+      bearerToken: form.bearerToken.value,
+      chatId: form.chatId.value,
+      apiKey: form.apiKey.value,
+      model: form.model.value,
+      clientEmail: form.clientEmail.value,
+      privateKeyPem: form.privateKeyPem.value,
+      spreadsheetId: form.spreadsheetId.value,
+    };
     try {
-      await api('/api/connections', {
-        method: 'POST',
-        body: JSON.stringify({
-          name: form.name.value,
-          kind: form.kind.value,
-          url: form.url.value,
-          bearerToken: form.bearerToken.value,
-          chatId: form.chatId.value,
-          apiKey: form.apiKey.value,
-          model: form.model.value,
-          clientEmail: form.clientEmail.value,
-          privateKeyPem: form.privateKeyPem.value,
-          spreadsheetId: form.spreadsheetId.value,
-        }),
-      });
-      form.reset();
-      syncConnFields();
-      toast('Đã mã hóa và lưu kết nối.');
+      if (state.editingConnId) {
+        await api(`/api/connections/${encodeURIComponent(state.editingConnId)}`, {
+          method: 'PUT',
+          body: JSON.stringify(payload),
+        });
+        toast('Đã cập nhật kết nối (giữ nguyên secret nếu để trống).');
+      } else {
+        await api('/api/connections', { method: 'POST', body: JSON.stringify(payload) });
+        toast('Đã mã hóa và lưu kết nối mới.');
+      }
+      credDialog.close();
       await Promise.all([loadConnections(), loadOverview()]);
+    } catch (err) { toast(err.message); }
+  });
+
+  // Variables Dialog
+  const varDialog = document.getElementById('var-dialog');
+  document.getElementById('var-dialog-close').addEventListener('click', () => varDialog.close());
+  document.getElementById('var-cancel-btn').addEventListener('click', () => varDialog.close());
+  document.getElementById('var-form').addEventListener('submit', async ev => {
+    ev.preventDefault();
+    const key = document.getElementById('var-key-input').value.trim();
+    const value = document.getElementById('var-value-input').value;
+    const description = document.getElementById('var-desc-input').value.trim();
+    if (!key) { toast('Vui lòng nhập tên biến.'); return; }
+    try {
+      await api(`/api/variables/${encodeURIComponent(key)}`, {
+        method: 'PUT',
+        body: JSON.stringify({ value, description }),
+      });
+      varDialog.close();
+      toast(`Đã lưu biến {{vars.${key}}}.`);
+      await Promise.all([loadVariables(), loadOverview()]);
     } catch (err) { toast(err.message); }
   });
 
@@ -2562,7 +2872,8 @@ function bindEvents() {
 
   if (state.me.canEdit) {
     document.getElementById('new-scenario-btn').hidden = false;
-    document.getElementById('conn-form-card').hidden = false;
+    document.getElementById('add-cred-btn').hidden = false;
+    document.getElementById('add-var-btn').hidden = false;
     document.getElementById('ds-form-card').hidden = false;
   }
 
@@ -2571,6 +2882,6 @@ function bindEvents() {
     state.templates = tpl.templates || [];
   } catch { state.templates = []; }
 
-  await Promise.all([loadOverview(), loadFlows(), loadConnections()]);
-  switchView('scenarios');
+  await Promise.all([loadOverview(), loadFlows(), loadConnections(), loadVariables()]);
+  switchView('overview', 'workflows');
 })();

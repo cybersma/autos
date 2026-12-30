@@ -786,10 +786,22 @@ export async function executeFlow(env, workspaceId, flow, triggerPayload = {}, o
   }
 
   const startedAt = Date.now();
+  const initialVars = {};
+  try {
+    const varsRes = await env.DB.prepare(
+      'SELECT var_key, var_value FROM autos_variables WHERE workspace_id = ? LIMIT 100',
+    ).bind(workspaceId).all();
+    for (const row of varsRes?.results || []) {
+      if (row?.var_key) initialVars[String(row.var_key)] = String(row.var_value ?? '');
+    }
+  } catch {
+    // Gracefully ignore when running against an older schema or mock DB without autos_variables.
+  }
+
   const context = {
     flow: { id: flow.id, name: flow.name, code: flow.flow_code || '' },
     trigger: triggerPayload && typeof triggerPayload === 'object' ? triggerPayload : { value: triggerPayload },
-    vars: {},
+    vars: initialVars,
     nodes: {},
     steps: [],
   };

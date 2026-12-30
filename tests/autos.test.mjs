@@ -17,10 +17,49 @@ function createMemoryD1() {
     ['autos_flows', []],
     ['autos_runs', []],
     ['autos_datastore', []],
+    ['autos_variables', []],
   ]);
 
   function exec(sql, bindings) {
     const q = sql.replace(/\s+/g, ' ').trim();
+    if (q.startsWith('SELECT var_key, var_value, description, updated_by, updated_at FROM autos_variables')) {
+      return { results: tables.get('autos_variables').filter(r => r.workspace_id === bindings[0]).map(r => ({ ...r })), meta: { changes: 0 } };
+    }
+    if (q.startsWith('SELECT var_key, var_value FROM autos_variables')) {
+      return { results: tables.get('autos_variables').filter(r => r.workspace_id === bindings[0]).map(r => ({ var_key: r.var_key, var_value: r.var_value })), meta: { changes: 0 } };
+    }
+    if (q.startsWith('SELECT var_key FROM autos_variables WHERE workspace_id = ? AND var_key = ?')) {
+      const row = tables.get('autos_variables').find(r => r.workspace_id === bindings[0] && r.var_key === bindings[1]);
+      return { results: row ? [{ var_key: row.var_key }] : [], meta: { changes: 0 } };
+    }
+    if (q.startsWith('SELECT COUNT(*) AS cnt FROM autos_variables WHERE workspace_id = ?')) {
+      return { results: [{ cnt: tables.get('autos_variables').filter(r => r.workspace_id === bindings[0]).length }], meta: { changes: 0 } };
+    }
+    if (q.startsWith('INSERT INTO autos_variables')) {
+      const list = tables.get('autos_variables');
+      const idx = list.findIndex(r => r.workspace_id === bindings[0] && r.var_key === bindings[1]);
+      const row = {
+        workspace_id: bindings[0], var_key: bindings[1], var_value: bindings[2],
+        description: bindings[3], updated_by: bindings[4], updated_at: bindings[5],
+      };
+      if (idx >= 0) list[idx] = row;
+      else list.push(row);
+      return { results: [], meta: { changes: 1 } };
+    }
+    if (q.startsWith('DELETE FROM autos_variables WHERE workspace_id = ? AND var_key = ?')) {
+      const list = tables.get('autos_variables');
+      const kept = list.filter(r => !(r.workspace_id === bindings[0] && r.var_key === bindings[1]));
+      tables.set('autos_variables', kept);
+      return { results: [], meta: { changes: list.length - kept.length } };
+    }
+    if (q.startsWith('SELECT status, duration_ms FROM autos_runs WHERE workspace_id = ? AND created_at >= ?')) {
+      const rows = tables.get('autos_runs').filter(r => r.workspace_id === bindings[0] && Number(r.created_at) >= Number(bindings[1]));
+      return { results: rows.map(r => ({ status: r.status, duration_ms: r.duration_ms })), meta: { changes: 0 } };
+    }
+    if (q.startsWith('SELECT id, steps_json FROM autos_flows WHERE workspace_id = ?')) {
+      const rows = tables.get('autos_flows').filter(r => r.workspace_id === bindings[0]);
+      return { results: rows.map(r => ({ id: r.id, steps_json: r.steps_json })), meta: { changes: 0 } };
+    }
     if (q.startsWith('SELECT store_key, value_json, expires_at, updated_at FROM autos_datastore WHERE workspace_id = ? AND store_key = ?')) {
       const row = tables.get('autos_datastore').find(r => r.workspace_id === bindings[0] && r.store_key === bindings[1]);
       return { results: row ? [{ ...row }] : [], meta: { changes: 0 } };
@@ -148,8 +187,23 @@ function createMemoryD1() {
       });
       return { results: [], meta: { changes: 1 } };
     }
-    if (q.startsWith('SELECT id, name, kind, created_by, created_at, updated_at FROM autos_connections')) {
+    if (q.startsWith('SELECT id, name, kind, config_encrypted, config_iv, created_by, created_at, updated_at FROM autos_connections')) {
       return { results: tables.get('autos_connections').filter(r => r.workspace_id === bindings[0]).map(r => ({ ...r })), meta: { changes: 0 } };
+    }
+    if (q.startsWith('SELECT id, name, kind, config_encrypted, config_iv, created_by, created_at FROM autos_connections')) {
+      const row = tables.get('autos_connections').find(r => r.workspace_id === bindings[0] && r.id === bindings[1]);
+      return { results: row ? [{ ...row }] : [], meta: { changes: 0 } };
+    }
+    if (q.startsWith('UPDATE autos_connections SET name = ?')) {
+      const row = tables.get('autos_connections').find(r => r.workspace_id === bindings[4] && r.id === bindings[5]);
+      if (row) { row.name = bindings[0]; row.config_encrypted = bindings[1]; row.config_iv = bindings[2]; row.updated_at = bindings[3]; }
+      return { results: [], meta: { changes: row ? 1 : 0 } };
+    }
+    if (q.startsWith('DELETE FROM autos_connections WHERE workspace_id = ? AND id = ?')) {
+      const list = tables.get('autos_connections');
+      const kept = list.filter(r => !(r.workspace_id === bindings[0] && r.id === bindings[1]));
+      tables.set('autos_connections', kept);
+      return { results: [], meta: { changes: list.length - kept.length } };
     }
     if (q.startsWith('SELECT id, name, kind, config_encrypted, config_iv FROM autos_connections')) {
       const row = tables.get('autos_connections').find(r => r.workspace_id === bindings[0] && r.id === bindings[1]);
@@ -915,4 +969,99 @@ test('Google Sheets WebCrypto RS256 JWT + AI Node (Workers AI quota + BYOK Gemin
   }, {}, { fetchImpl: mockExt, nowSec: now });
   assert.equal(quotaHit.ok, false);
   assert.ok(quotaHit.errorMessage.includes('giới hạn'));
+});
+
+test('v0.4.0 Overview KPIs, Workspace Variables CRUD + injection, Credentials edit/test/usedByCount, and snapshot', async () => {
+  const db = createMemoryD1();
+  const env = makeEnv(db);
+  await setWorkspaceLifecycle(db, 'ws_mkt', 'resume', 'mkt');
+  const cookie = await adminCookie(env);
+
+  // 1. Workspace Variables CRUD & validation
+  const badVar = await handleRequest(new Request('https://autos-mkt.cybersma.org/api/variables/123bad', {
+    method: 'PUT', headers: { cookie, 'content-type': 'application/json' },
+    body: JSON.stringify({ value: 'x' }),
+  }), env);
+  assert.equal(badVar.status, 400);
+
+  const putVar = await handleRequest(new Request('https://autos-mkt.cybersma.org/api/variables/IT_ALERT_EMAIL', {
+    method: 'PUT', headers: { cookie, 'content-type': 'application/json' },
+    body: JSON.stringify({ value: 'noc@cybersma.org', description: 'Hộp thư trực IT' }),
+  }), env);
+  assert.equal(putVar.status, 200);
+
+  const varsList = await (await handleRequest(new Request('https://autos-mkt.cybersma.org/api/variables', {
+    headers: { cookie },
+  }), env)).json();
+  assert.equal(varsList.variables.length, 1);
+  assert.equal(varsList.variables[0].value, 'noc@cybersma.org');
+
+  // Auto-injected into executeFlow via {{vars.IT_ALERT_EMAIL}}
+  db.__tables.get('autos_flows').push({ workspace_id: 'ws_mkt', id: 'f-var', name: 'Var Flow', run_count: 0 });
+  const varRun = await executeFlow(env, 'ws_mkt', {
+    id: 'f-var', name: 'Var Flow',
+    steps: [{ type: 'transform', name: 'UseVar', output: { target: '{{vars.IT_ALERT_EMAIL}}' } }],
+  }, {});
+  assert.equal(varRun.ok, true);
+  assert.equal(varRun.stepsLog[0].data.target, 'noc@cybersma.org');
+
+  // 2. Credentials safe meta, usedByCount, edit preserves blank secret, and test endpoint
+  const createdConn = await (await handleRequest(new Request('https://autos-mkt.cybersma.org/api/connections', {
+    method: 'POST', headers: { cookie, 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'Teams IT', kind: 'teams', url: 'https://outlook.office.com/webhook/abc', bearerToken: 'keep-me-secret' }),
+  }), env)).json();
+  const cid = createdConn.connection.id;
+
+  // Create a flow referencing this connectionId
+  await handleRequest(new Request('https://autos-mkt.cybersma.org/api/flows', {
+    method: 'POST', headers: { cookie, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      name: 'Alert Teams', enabled: true, triggerType: 'webhook',
+      steps: [{ type: 'chat_notify', name: 'Notify', connectionId: cid, title: 'Hi', message: 'Test' }],
+    }),
+  }), env);
+
+  const listConns = await (await handleRequest(new Request('https://autos-mkt.cybersma.org/api/connections', {
+    headers: { cookie },
+  }), env)).json();
+  assert.equal(listConns.connections[0].meta.host, 'outlook.office.com');
+  assert.equal(listConns.connections[0].meta.hasSecret, true);
+  assert.equal(listConns.connections[0].usedByCount, 1);
+  assert.equal(listConns.connections[0].bearerToken, undefined);
+
+  // Edit name with blank bearerToken -> must preserve original encrypted secret!
+  const updConn = await handleRequest(new Request(`https://autos-mkt.cybersma.org/api/connections/${cid}`, {
+    method: 'PUT', headers: { cookie, 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'Teams IT (Prod)', url: 'https://outlook.office.com/webhook/abc', bearerToken: '' }),
+  }), env);
+  assert.equal(updConn.status, 200);
+  const rawConn = db.__tables.get('autos_connections').find(r => r.id === cid);
+  const decConn = await decryptJson(rawConn.config_encrypted, rawConn.config_iv, env.AUTOS_ENCRYPTION_KEY);
+  assert.equal(decConn.bearerToken, 'keep-me-secret');
+  assert.equal(rawConn.name, 'Teams IT (Prod)');
+
+  // Test connection endpoint validates URL & SSRF
+  const testConn = await (await handleRequest(new Request(`https://autos-mkt.cybersma.org/api/connections/${cid}/test`, {
+    method: 'POST', headers: { cookie },
+  }), env)).json();
+  assert.equal(testConn.ok, true);
+  assert.ok(testConn.message.includes('outlook.office.com'));
+
+  // 3. Overview KPIs include 7-day execution metrics & variablesCount
+  const ov = await (await handleRequest(new Request('https://autos-mkt.cybersma.org/api/overview', {
+    headers: { cookie },
+  }), env)).json();
+  assert.equal(ov.metrics.variablesCount, 1);
+  assert.equal(ov.metrics.totalRuns7d, 1);
+  assert.equal(ov.metrics.failedRuns7d, 0);
+  assert.equal(ov.metrics.failureRate, 0);
+
+  // 4. Snapshot includes autos_variables
+  const snap = await exportWorkspaceSnapshot(db, 'ws_mkt');
+  assert.equal(snap.counts.autos_variables, 1);
+
+  const delVar = await handleRequest(new Request('https://autos-mkt.cybersma.org/api/variables/IT_ALERT_EMAIL', {
+    method: 'DELETE', headers: { cookie },
+  }), env);
+  assert.equal(delVar.status, 200);
 });
