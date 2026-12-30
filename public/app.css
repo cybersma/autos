@@ -1568,16 +1568,13 @@ textarea.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; fon
 .data-pill:hover { background: var(--brand-soft); }
 
 .webhook-box {
-  border: 1px solid #fed7aa;
-  background: #fffaf5;
-  border-radius: 10px;
-  padding: 10px;
+  padding: 2px 0;
   font-size: 0.78rem;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
 }
-.webhook-box code, .mono-code {
+.mono-code {
   background: #fff;
   border: 1px solid var(--line);
   border-radius: 6px;
@@ -1588,25 +1585,35 @@ textarea.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; fon
 }
 .webhook-url-row {
   display: flex;
-  align-items: center;
-  gap: 6px;
+  align-items: flex-start;
+  gap: 8px;
 }
 .webhook-url-row code {
   flex: 1;
   min-width: 0;
-  word-break: normal;
-  overflow-x: auto;
-  white-space: nowrap;
+  background: transparent;
+  border: 0;
+  padding: 3px 0;
+  color: var(--ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.76rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  white-space: normal;
+  user-select: all;
 }
 .webhook-copy-btn {
-  flex: 0 0 32px;
-  border: 1px solid var(--line);
-  background: #fff;
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
 }
 .webhook-copy-btn:hover {
-  border-color: var(--brand);
-  color: var(--brand-dark);
   background: var(--brand-soft);
+  color: var(--brand-dark);
 }
 .output-box {
   border: 1px solid var(--line);
