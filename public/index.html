@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
-  <link rel="stylesheet" href="/app.css?v=16">
+  <link rel="stylesheet" href="/app.css?v=17">
 </head>
 <body>
   <!-- Unauthenticated SSO Login View -->
@@ -174,21 +174,60 @@
             <div id="var-rows" class="n8n-list"></div>
           </div>
 
-          <!-- Tab: Data Store -->
+          <!-- Tab: Data Stores (Make.com-style multi-table + n8n "+ Thêm cột" + legacy KV/TTL) -->
           <div id="ov-panel-datastore" class="ov-panel" hidden>
-            <div class="panel-card" id="ds-form-card" hidden>
-              <form id="ds-form" class="conn-form">
-                <input name="key" placeholder="Khóa (vd: alert:vpn)" required maxlength="160">
-                <input name="value" placeholder="Giá trị (chuỗi hoặc JSON)" required>
-                <input name="ttlSeconds" type="number" min="0" placeholder="TTL giây (0 = vĩnh viễn)">
-                <button type="submit" class="btn-primary">Lưu khóa</button>
-              </form>
+            <div id="stores-list-view">
+              <div class="ov-toolbar">
+                <input id="store-search" class="ov-search" type="search" placeholder="Tìm bảng dữ liệu...">
+                <button type="button" class="btn-primary btn-sm" id="add-store-btn" hidden>+ Tạo bảng dữ liệu</button>
+              </div>
+              <div id="stores-rows" class="n8n-list"></div>
+
+              <details class="kv-details">
+                <summary>Khóa KV / TTL (Chống spam &amp; Cache runtime)</summary>
+                <div class="kv-details-body">
+                  <div class="panel-card" id="ds-form-card" hidden>
+                    <form id="ds-form" class="conn-form">
+                      <input name="key" placeholder="Khóa (vd: alert:vpn)" required maxlength="160">
+                      <input name="value" placeholder="Giá trị (chuỗi hoặc JSON)" required>
+                      <input name="ttlSeconds" type="number" min="0" placeholder="TTL giây (0 = vĩnh viễn)">
+                      <button type="submit" class="btn-primary">Lưu khóa</button>
+                    </form>
+                  </div>
+                  <div class="ov-toolbar">
+                    <span class="muted">Bộ nhớ key/value nhanh có TTL (tối đa 500 khóa / workspace).</span>
+                    <button type="button" class="btn-ghost btn-sm" id="refresh-ds-btn">Làm mới</button>
+                  </div>
+                  <div id="ds-list" class="list-stack"></div>
+                </div>
+              </details>
             </div>
-            <div class="ov-toolbar">
-              <span class="muted">Bộ nhớ key/value runtime có TTL (tối đa 500 khóa / workspace).</span>
-              <button type="button" class="btn-ghost btn-sm" id="refresh-ds-btn">Làm mới</button>
+
+            <div id="store-detail-view" hidden>
+              <div class="store-header">
+                <div class="store-breadcrumb">
+                  <button type="button" class="btn-ghost btn-sm" id="store-back-btn">← Bảng dữ liệu</button>
+                  <span class="muted">/</span>
+                  <strong id="store-detail-name">Bảng dữ liệu</strong>
+                  <span id="store-detail-usage" class="pill-chip off">0 dòng</span>
+                </div>
+                <div class="inline-row">
+                  <button type="button" class="btn-ghost btn-sm" id="store-rename-btn" hidden>Sửa bảng</button>
+                  <button type="button" class="btn-ghost btn-sm" id="store-export-csv-btn">Xuất CSV</button>
+                </div>
+              </div>
+              <div class="ov-toolbar store-toolbar">
+                <input id="store-rec-search" class="ov-search" type="search" placeholder="Tìm trong bảng...">
+                <div class="inline-row">
+                  <button type="button" class="btn-ghost btn-sm" id="store-add-col-btn" hidden>+ Thêm cột</button>
+                  <button type="button" class="btn-ghost btn-sm" id="store-add-row-btn" hidden>+ Thêm dòng</button>
+                  <button type="button" class="btn-primary btn-sm" id="store-save-btn" hidden disabled>Lưu thay đổi</button>
+                  <button type="button" class="btn-ghost btn-sm" id="store-discard-btn" hidden disabled>Hủy thay đổi</button>
+                  <button type="button" class="btn-danger btn-sm" id="store-delete-selected-btn" hidden disabled>Xóa đã chọn</button>
+                </div>
+              </div>
+              <div id="store-grid-wrap" class="store-grid-wrap"></div>
             </div>
-            <div id="ds-list" class="list-stack"></div>
           </div>
         </div>
       </section>
@@ -465,7 +504,57 @@
     </div>
   </dialog>
 
+  <!-- Data Store Create/Edit Dialog -->
+  <dialog id="store-dialog" class="form-dialog" aria-labelledby="store-dialog-title">
+    <form id="store-form" class="form-stack">
+      <div class="dialog-head">
+        <h3 id="store-dialog-title">Tạo bảng dữ liệu mới</h3>
+        <button type="button" class="icon-btn" id="store-dialog-close" title="Đóng">×</button>
+      </div>
+      <label>Tên bảng *
+        <input name="name" id="store-name-input" placeholder="Vd: Slack message, Email đã cấp" required maxlength="120">
+      </label>
+      <label>Mô tả (tùy chọn)
+        <input name="description" id="store-desc-input" placeholder="Ghi chú ngắn mục đích bảng dữ liệu" maxlength="400">
+      </label>
+      <label id="store-init-cols-wrap">Cột ban đầu (tùy chọn, phân cách dấu phẩy)
+        <input name="columns" id="store-cols-input" class="mono" placeholder="Vd: ticket_id:text, slack_time:number, active:boolean">
+        <small class="muted">Hỗ trợ kiểu: <code>text</code>, <code>number</code>, <code>boolean</code>, <code>date</code>. Cột <code>key</code> tự động có sẵn.</small>
+      </label>
+      <div class="confirm-actions">
+        <button type="button" class="btn-ghost" id="store-cancel-btn">Hủy</button>
+        <button type="submit" class="btn-primary" id="store-submit-btn">Lưu bảng</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Data Store Add Column Dialog -->
+  <dialog id="store-col-dialog" class="form-dialog" aria-labelledby="store-col-title">
+    <form id="store-col-form" class="form-stack">
+      <div class="dialog-head">
+        <h3 id="store-col-title">Thêm cột mới</h3>
+        <button type="button" class="icon-btn" id="store-col-close" title="Đóng">×</button>
+      </div>
+      <label>Tên cột *
+        <input name="colName" id="store-col-name-input" class="mono" placeholder="Vd: email, slack_ts, status" required maxlength="48">
+        <small class="muted">Chỉ dùng chữ cái, số, gạch dưới (`_`); bắt đầu bằng chữ cái hoặc `_`.</small>
+      </label>
+      <label>Kiểu dữ liệu
+        <select name="colType" id="store-col-type-select">
+          <option value="text">Văn bản (Text)</option>
+          <option value="number">Số (Number)</option>
+          <option value="boolean">Đúng / Sai (Boolean)</option>
+          <option value="date">Ngày / Giờ (Date)</option>
+        </select>
+      </label>
+      <div class="confirm-actions">
+        <button type="button" class="btn-ghost" id="store-col-cancel-btn">Hủy</button>
+        <button type="submit" class="btn-primary">Thêm cột</button>
+      </div>
+    </form>
+  </dialog>
+
   <div id="toast" class="toast" hidden></div>
-  <script src="/app.js?v=22" defer></script>
+  <script src="/app.js?v=23" defer></script>
 </body>
 </html>

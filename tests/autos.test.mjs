@@ -17,11 +17,98 @@ function createMemoryD1() {
     ['autos_flows', []],
     ['autos_runs', []],
     ['autos_datastore', []],
+    ['autos_stores', []],
+    ['autos_store_records', []],
     ['autos_variables', []],
   ]);
 
   function exec(sql, bindings) {
     const q = sql.replace(/\s+/g, ' ').trim();
+    if (q.startsWith('SELECT id, name, description, columns_json, created_by, created_at, updated_at FROM autos_stores WHERE workspace_id = ? AND id = ?')) {
+      const row = tables.get('autos_stores').find(r => r.workspace_id === bindings[0] && r.id === bindings[1]);
+      return { results: row ? [{ ...row }] : [], meta: { changes: 0 } };
+    }
+    if (q.startsWith('SELECT id, name, description, columns_json, created_by, created_at, updated_at FROM autos_stores WHERE workspace_id = ?')) {
+      return { results: tables.get('autos_stores').filter(r => r.workspace_id === bindings[0]).map(r => ({ ...r })), meta: { changes: 0 } };
+    }
+    if (q.startsWith('SELECT COUNT(*) AS cnt FROM autos_stores WHERE workspace_id = ?')) {
+      return { results: [{ cnt: tables.get('autos_stores').filter(r => r.workspace_id === bindings[0]).length }], meta: { changes: 0 } };
+    }
+    if (q.startsWith('INSERT INTO autos_stores')) {
+      tables.get('autos_stores').push({
+        workspace_id: bindings[0], id: bindings[1], name: bindings[2], description: bindings[3],
+        columns_json: bindings[4], created_by: bindings[5], created_at: bindings[6], updated_at: bindings[7],
+      });
+      return { results: [], meta: { changes: 1 } };
+    }
+    if (q.startsWith('UPDATE autos_stores SET name = ?')) {
+      const row = tables.get('autos_stores').find(r => r.workspace_id === bindings[4] && r.id === bindings[5]);
+      if (row) { row.name = bindings[0]; row.description = bindings[1]; row.columns_json = bindings[2]; row.updated_at = bindings[3]; }
+      return { results: [], meta: { changes: row ? 1 : 0 } };
+    }
+    if (q.startsWith('UPDATE autos_stores SET updated_at = ?')) {
+      const row = tables.get('autos_stores').find(r => r.workspace_id === bindings[1] && r.id === bindings[2]);
+      if (row) row.updated_at = bindings[0];
+      return { results: [], meta: { changes: row ? 1 : 0 } };
+    }
+    if (q.startsWith('DELETE FROM autos_stores WHERE workspace_id = ? AND id = ?')) {
+      const list = tables.get('autos_stores');
+      const kept = list.filter(r => !(r.workspace_id === bindings[0] && r.id === bindings[1]));
+      tables.set('autos_stores', kept);
+      return { results: [], meta: { changes: list.length - kept.length } };
+    }
+    if (q.startsWith('SELECT store_id, COUNT(*) AS cnt FROM autos_store_records WHERE workspace_id = ? GROUP BY store_id')) {
+      const counts = new Map();
+      for (const r of tables.get('autos_store_records').filter(x => x.workspace_id === bindings[0])) {
+        counts.set(r.store_id, (counts.get(r.store_id) || 0) + 1);
+      }
+      return { results: [...counts.entries()].map(([store_id, cnt]) => ({ store_id, cnt })), meta: { changes: 0 } };
+    }
+    if (q.startsWith('SELECT COUNT(*) AS cnt FROM autos_store_records WHERE workspace_id = ? AND store_id = ?')) {
+      const cnt = tables.get('autos_store_records').filter(r => r.workspace_id === bindings[0] && r.store_id === bindings[1]).length;
+      return { results: [{ cnt }], meta: { changes: 0 } };
+    }
+    if (q.startsWith('SELECT record_key, data_json, created_at, updated_at FROM autos_store_records WHERE workspace_id = ? AND store_id = ? AND record_key = ?')) {
+      const row = tables.get('autos_store_records').find(r => r.workspace_id === bindings[0] && r.store_id === bindings[1] && r.record_key === bindings[2]);
+      return { results: row ? [{ ...row }] : [], meta: { changes: 0 } };
+    }
+    if (q.startsWith('SELECT record_key, data_json, created_at FROM autos_store_records WHERE workspace_id = ? AND store_id = ? AND record_key = ?')) {
+      const row = tables.get('autos_store_records').find(r => r.workspace_id === bindings[0] && r.store_id === bindings[1] && r.record_key === bindings[2]);
+      return { results: row ? [{ ...row }] : [], meta: { changes: 0 } };
+    }
+    if (q.startsWith('SELECT record_key, created_at FROM autos_store_records WHERE workspace_id = ? AND store_id = ? AND record_key = ?')) {
+      const row = tables.get('autos_store_records').find(r => r.workspace_id === bindings[0] && r.store_id === bindings[1] && r.record_key === bindings[2]);
+      return { results: row ? [{ record_key: row.record_key, created_at: row.created_at }] : [], meta: { changes: 0 } };
+    }
+    if (q.startsWith('SELECT record_key, data_json, created_at, updated_at FROM autos_store_records WHERE workspace_id = ? AND store_id = ?')) {
+      const rows = tables.get('autos_store_records').filter(r => r.workspace_id === bindings[0] && r.store_id === bindings[1]);
+      return { results: rows.map(r => ({ ...r })), meta: { changes: 0 } };
+    }
+    if (q.startsWith('INSERT INTO autos_store_records')) {
+      const list = tables.get('autos_store_records');
+      const idx = list.findIndex(r => r.workspace_id === bindings[0] && r.store_id === bindings[1] && r.record_key === bindings[2]);
+      const row = { workspace_id: bindings[0], store_id: bindings[1], record_key: bindings[2], data_json: bindings[3], created_at: bindings[4], updated_at: bindings[5] };
+      if (idx >= 0) list[idx] = row;
+      else list.push(row);
+      return { results: [], meta: { changes: 1 } };
+    }
+    if (q.startsWith('UPDATE autos_store_records SET data_json = ?')) {
+      const row = tables.get('autos_store_records').find(r => r.workspace_id === bindings[2] && r.store_id === bindings[3] && r.record_key === bindings[4]);
+      if (row) { row.data_json = bindings[0]; row.updated_at = bindings[1]; }
+      return { results: [], meta: { changes: row ? 1 : 0 } };
+    }
+    if (q.startsWith('DELETE FROM autos_store_records WHERE workspace_id = ? AND store_id = ? AND record_key = ?')) {
+      const list = tables.get('autos_store_records');
+      const kept = list.filter(r => !(r.workspace_id === bindings[0] && r.store_id === bindings[1] && r.record_key === bindings[2]));
+      tables.set('autos_store_records', kept);
+      return { results: [], meta: { changes: list.length - kept.length } };
+    }
+    if (q.startsWith('DELETE FROM autos_store_records WHERE workspace_id = ? AND store_id = ?')) {
+      const list = tables.get('autos_store_records');
+      const kept = list.filter(r => !(r.workspace_id === bindings[0] && r.store_id === bindings[1]));
+      tables.set('autos_store_records', kept);
+      return { results: [], meta: { changes: list.length - kept.length } };
+    }
     if (q.startsWith('SELECT var_key, var_value, description, updated_by, updated_at FROM autos_variables')) {
       return { results: tables.get('autos_variables').filter(r => r.workspace_id === bindings[0]).map(r => ({ ...r })), meta: { changes: 0 } };
     }
@@ -1371,4 +1458,85 @@ test('Opaque 16-char Base62 random IDs used for flows, connections, and runs', a
 
   const run = await executeFlow(env, 'ws_mkt', flow.flow, {});
   assert.match(run.runId, re);
+});
+
+test('Make.com-style multi-table Data Stores: CRUD, typed columns, batch save, workflow ops, and snapshot', async () => {
+  const db = createMemoryD1();
+  const env = makeEnv(db);
+  await setWorkspaceLifecycle(db, 'ws_mkt', 'resume', 'mkt');
+  const cookie = await adminCookie(env);
+
+  // Reject reserved column name "key"
+  const badStore = await handleRequest(new Request('https://autos-mkt.cybersma.org/api/stores', {
+    method: 'POST', headers: { cookie, 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'Bad', columns: 'key:text' }),
+  }), env);
+  assert.equal(badStore.status, 400);
+
+  // Create store with typed columns -> opaque 16-char ID
+  const createdRes = await handleRequest(new Request('https://autos-mkt.cybersma.org/api/stores', {
+    method: 'POST', headers: { cookie, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      name: 'Slack message',
+      description: 'Theo dõi thread Slack',
+      columns: 'ticket_id:text, slack_time:number, active:boolean, sent_date:date',
+    }),
+  }), env);
+  assert.equal(createdRes.status, 201);
+  const { store } = await createdRes.json();
+  assert.match(store.id, /^[0-9A-Za-z]{16}$/);
+  assert.equal(store.columns.length, 4);
+
+  // Workflow datastore ops: add_replace, get_record, update_record, search_records, count_records, delete_record
+  db.__tables.get('autos_flows').push({ workspace_id: 'ws_mkt', id: 'f-store', name: 'Store Flow', steps_json: store.id, run_count: 0 });
+  const run = await executeFlow(env, 'ws_mkt', {
+    id: 'f-store', name: 'Store Flow',
+    steps: [
+      { type: 'datastore', name: 'Add 1', operation: 'add_replace', storeId: store.id, key: 'tck-1', record: { ticket_id: '{{trigger.tid}}', slack_time: '1793010', active: 'true', sent_date: '2026-12-30' } },
+      { type: 'datastore', name: 'Add 2', operation: 'add_replace', storeId: store.id, key: '', record: { ticket_id: 'TCK-2', slack_time: 1793020, active: false } },
+      { type: 'datastore', name: 'Get 1', operation: 'get_record', storeId: store.id, key: 'tck-1' },
+      { type: 'datastore', name: 'Update 1', operation: 'update_record', storeId: store.id, key: 'tck-1', record: { slack_time: '1793099' } },
+      { type: 'datastore', name: 'Search', operation: 'search_records', storeId: store.id, filterColumn: 'slack_time', filterOperator: 'gte', filterValue: '1793050' },
+      { type: 'datastore', name: 'Count', operation: 'count_records', storeId: store.id, filterColumn: 'active', filterOperator: 'equals', filterValue: 'true' },
+      { type: 'datastore', name: 'Delete 1', operation: 'delete_record', storeId: store.id, key: 'tck-1' },
+    ],
+  }, { tid: 'TCK-1' });
+  assert.equal(run.ok, true);
+  assert.equal(run.stepsLog[0].data.record.slack_time, 1793010);
+  assert.equal(run.stepsLog[0].data.record.active, true);
+  assert.match(run.stepsLog[1].data.key, /^[0-9A-Za-z]{16}$/);
+  assert.equal(run.stepsLog[2].data.exists, true);
+  assert.equal(run.stepsLog[3].data.record.slack_time, 1793099);
+  assert.equal(run.stepsLog[4].data.count, 1);
+  assert.equal(run.stepsLog[4].data.first.ticket_id, 'TCK-1');
+  assert.equal(run.stepsLog[5].data.count, 1);
+  assert.equal(run.stepsLog[6].data.deleted, true);
+
+  // Batch save: add + rename + listStores shows usedByCount = 1
+  const autoKey = run.stepsLog[1].data.key;
+  const batchRes = await (await handleRequest(new Request(`https://autos-mkt.cybersma.org/api/stores/${store.id}/records/batch`, {
+    method: 'PUT', headers: { cookie, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      upserts: [{ origKey: autoKey, key: 'renamed-2', data: { ticket_id: 'TCK-2-NEW', slack_time: 99, active: true } }],
+      deletes: [],
+    }),
+  }), env)).json();
+  assert.equal(batchRes.records.length, 1);
+  assert.equal(batchRes.records[0].key, 'renamed-2');
+  assert.equal(batchRes.records[0].data.ticket_id, 'TCK-2-NEW');
+
+  const listRes = await (await handleRequest(new Request('https://autos-mkt.cybersma.org/api/stores', { headers: { cookie } }), env)).json();
+  assert.equal(listRes.stores.length, 1);
+  assert.equal(listRes.stores[0].usedByCount, 1);
+  assert.equal(listRes.stores[0].recordCount, 1);
+
+  // Snapshot & restore includes autos_stores + autos_store_records
+  const snap = await exportWorkspaceSnapshot(db, 'ws_mkt');
+  assert.equal(snap.counts.autos_stores, 1);
+  assert.equal(snap.counts.autos_store_records, 1);
+  await destroyWorkspaceData(db, 'ws_mkt');
+  assert.equal(db.__tables.get('autos_store_records').length, 0);
+  const restored = await restoreWorkspaceSnapshot(db, 'ws_mkt', snap.snapshot);
+  assert.equal(restored.restoredCounts.autos_stores, 1);
+  assert.equal(restored.restoredCounts.autos_store_records, 1);
 });

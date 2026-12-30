@@ -3,6 +3,7 @@
 // cycle/execution cap, daily run limit, unlimited nodes per flow, and automatic 7-day log retention.
 
 import { decryptJson, generateOpaqueId } from './crypto.js';
+import { runStoreNodeOp, STORE_NODE_OPS } from './stores.js';
 import {
   runAiNode,
   runChatNotify,
@@ -521,6 +522,10 @@ async function runSingleNode(env, workspaceId, node, context, { depth, fetchImpl
 
   if (type === 'datastore') {
     const op = String(cfg.operation || 'get').toLowerCase();
+    if (STORE_NODE_OPS.has(op)) {
+      const out = await runStoreNodeOp(env.DB, workspaceId, cfg, context, { renderTemplate }, nowSec);
+      return { status: 'success', data: out.data, message: out.message };
+    }
     const key = renderTemplate(cfg.key || '', context);
     const val = cfg.value !== undefined ? renderTemplate(cfg.value, context) : undefined;
     const data = await datastoreOp(env.DB, workspaceId, {

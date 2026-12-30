@@ -21,6 +21,19 @@ import {
 import { AUTOS_TEMPLATES } from './templates.js';
 import { evaluateScheduleBucket } from './schedule.js';
 import { sharedAutosUsage } from './usage.js';
+import {
+  batchSaveRecords,
+  createStore,
+  deleteRecords,
+  deleteStore,
+  getStore,
+  listRecords,
+  listStores,
+  MAX_RECORDS_PER_STORE,
+  MAX_STORES_PER_WORKSPACE,
+  updateStore,
+  upsertRecord,
+} from './stores.js';
 
 const APP_VERSION = '0.4.0';
 const MAX_VARIABLES_PER_WORKSPACE = 100;
@@ -661,6 +674,129 @@ function pemToPkcs8Bytes(pem) {
       if (auth.error) return auth.error;
       await datastoreOp(env.DB, auth.session.workspaceId, { operation: 'delete', key });
       return json({ ok: true, deleted: true });
+    }
+  }
+
+  // --- Multi-Table Data Stores (Make.com-style structured tables on Shared D1) ---
+  if (path === '/api/stores' && request.method === 'GET') {
+    const auth = await requireSession(request, env);
+    if (auth.error) return auth.error;
+    const stores = await listStores(env.DB, auth.session.workspaceId);
+    return json({ stores, maxStores: MAX_STORES_PER_WORKSPACE, maxRecordsPerStore: MAX_RECORDS_PER_STORE });
+  }
+  if (path === '/api/stores' && request.method === 'POST') {
+    const auth = await requireSession(request, env, { write: true });
+    if (auth.error) return auth.error;
+    const body = await readJson(request);
+    try {
+      const store = await createStore(env.DB, auth.session.workspaceId, {
+        name: body.name,
+        description: body.description,
+        columns: body.columns,
+        createdBy: auth.session.email,
+      });
+      return json({ ok: true, store }, 201);
+    } catch (err) {
+      return json({ error: err?.message || 'Không thể tạo bảng dữ liệu.' }, err?.status || 400);
+    }
+  }
+  const storeBatchMatch = /^\/api\/stores\/([^/]+)\/records\/batch$/.exec(path);
+  if (storeBatchMatch && request.method === 'PUT') {
+    const auth = await requireSession(request, env, { write: true });
+    if (auth.error) return auth.error;
+    const storeId = decodeURIComponent(storeBatchMatch[1]);
+    const body = await readJson(request);
+    try {
+      const out = await batchSaveRecords(env.DB, auth.session.workspaceId, storeId, {
+        upserts: body.upserts,
+        deletes: body.deletes,
+      });
+      return json({ ok: true, ...out });
+    } catch (err) {
+      return json({ error: err?.message || 'Không thể lưu thay đổi bảng dữ liệu.' }, err?.status || 400);
+    }
+  }
+  const storeRecKeyMatch = /^\/api\/stores\/([^/]+)\/records\/([^/]+)$/.exec(path);
+  if (storeRecKeyMatch && request.method === 'DELETE') {
+    const auth = await requireSession(request, env, { write: true });
+    if (auth.error) return auth.error;
+    const storeId = decodeURIComponent(storeRecKeyMatch[1]);
+    const key = decodeURIComponent(storeRecKeyMatch[2]);
+    try {
+      const res = await deleteRecords(env.DB, auth.session.workspaceId, storeId, [key]);
+      return json({ ok: true, ...res });
+    } catch (err) {
+      return json({ error: err?.message || 'Không thể xóa dòng.' }, err?.status || 400);
+    }
+  }
+  const storeRecsMatch = /^\/api\/stores\/([^/]+)\/records$/.exec(path);
+  if (storeRecsMatch) {
+    const storeId = decodeURIComponent(storeRecsMatch[1]);
+    if (request.method === 'GET') {
+      const auth = await requireSession(request, env);
+      if (auth.error) return auth.error;
+      try {
+        const out = await listRecords(env.DB, auth.session.workspaceId, storeId, {
+          q: url.searchParams.get('q') || '',
+          column: url.searchParams.get('column') || '',
+          operator: url.searchParams.get('operator') || 'equals',
+          value: url.searchParams.get('value') || '',
+          limit: Number(url.searchParams.get('limit') || 1000),
+        });
+        return json({ ok: true, ...out });
+      } catch (err) {
+        return json({ error: err?.message || 'Không thể đọc dòng dữ liệu.' }, err?.status || 400);
+      }
+    }
+    if (request.method === 'POST') {
+      const auth = await requireSession(request, env, { write: true });
+      if (auth.error) return auth.error;
+      const body = await readJson(request);
+      try {
+        const out = await upsertRecord(env.DB, auth.session.workspaceId, storeId, {
+          key: body.key,
+          data: body.data,
+        });
+        return json({ ok: true, ...out }, out.created ? 201 : 200);
+      } catch (err) {
+        return json({ error: err?.message || 'Không thể thêm dòng dữ liệu.' }, err?.status || 400);
+      }
+    }
+  }
+  const storeMatch = /^\/api\/stores\/([^/]+)$/.exec(path);
+  if (storeMatch) {
+    const storeId = decodeURIComponent(storeMatch[1]);
+    if (request.method === 'GET') {
+      const auth = await requireSession(request, env);
+      if (auth.error) return auth.error;
+      const store = await getStore(env.DB, auth.session.workspaceId, storeId);
+      if (!store) return json({ error: 'Không tìm thấy bảng dữ liệu.' }, 404);
+      return json({ store });
+    }
+    if (request.method === 'PUT') {
+      const auth = await requireSession(request, env, { write: true });
+      if (auth.error) return auth.error;
+      const body = await readJson(request);
+      try {
+        const store = await updateStore(env.DB, auth.session.workspaceId, storeId, {
+          name: body.name,
+          description: body.description,
+          columns: body.columns,
+        });
+        return json({ ok: true, store });
+      } catch (err) {
+        return json({ error: err?.message || 'Không thể cập nhật bảng dữ liệu.' }, err?.status || 400);
+      }
+    }
+    if (request.method === 'DELETE') {
+      const auth = await requireSession(request, env, { write: true });
+      if (auth.error) return auth.error;
+      try {
+        const out = await deleteStore(env.DB, auth.session.workspaceId, storeId);
+        return json(out);
+      } catch (err) {
+        return json({ error: err?.message || 'Không thể xóa bảng dữ liệu.' }, err?.status || 400);
+      }
     }
   }
 

@@ -212,14 +212,19 @@ const APP_CATALOG = [
     ],
   },
   {
-    id: 'datastore', name: 'Data Store', color: '#0e7490', icon: 'datastore',
-    desc: 'Bộ nhớ key/value bền vững chống spam & đếm số lần chạy.',
-    cats: ['builtin'],
+    id: 'datastore', name: 'Bảng dữ liệu (Data Store)', color: '#0e7490', icon: 'datastore',
+    desc: 'Quản lý bảng nhiều cột kiểu Make.com & KV/TTL chống spam.',
+    cats: ['popular', 'builtin'],
     modules: [
-      { type: 'datastore', name: 'Đọc khóa (GET)', kind: 'SEARCH', desc: 'Lấy giá trị đã lưu theo key.', config: { operation: 'get', key: 'alert:{{trigger.title}}' } },
-      { type: 'datastore', name: 'Lưu khóa (SET)', kind: 'ACTION', desc: 'Ghi giá trị kèm TTL tự hết hạn.', config: { operation: 'set', key: 'alert:{{trigger.title}}', value: 'seen', ttlSeconds: 1800 } },
-      { type: 'datastore', name: 'Tăng bộ đếm (INCREMENT)', kind: 'ACTION', desc: 'Cộng thêm 1 (hoặc N) vào khóa số.', config: { operation: 'increment', key: 'counter:daily', delta: 1 } },
-      { type: 'datastore', name: 'Xóa khóa (DELETE)', kind: 'ACTION', desc: 'Xóa vĩnh viễn khóa khỏi Data Store.', config: { operation: 'delete', key: 'alert:{{trigger.title}}' } },
+      { type: 'datastore', name: 'Thêm / Ghi đè dòng (Add / Replace)', kind: 'ACTION', desc: 'Thêm dòng mới hoặc ghi đè theo Key.', config: { operation: 'add_replace', storeId: '', key: '', record: {} } },
+      { type: 'datastore', name: 'Lấy dòng theo Key (Get Record)', kind: 'SEARCH', desc: 'Tra cứu nhanh 1 dòng theo khóa chính.', config: { operation: 'get_record', storeId: '', key: '{{trigger.email}}' } },
+      { type: 'datastore', name: 'Tìm kiếm dòng (Search Records)', kind: 'SEARCH', desc: 'Lọc các dòng theo cột & toán tử.', config: { operation: 'search_records', storeId: '', filterColumn: '', filterOperator: 'equals', filterValue: '', limit: 50 } },
+      { type: 'datastore', name: 'Cập nhật dòng (Update Record)', kind: 'ACTION', desc: 'Cập nhật một số cột của dòng theo Key.', config: { operation: 'update_record', storeId: '', key: '', record: {} } },
+      { type: 'datastore', name: 'Xóa dòng (Delete Record)', kind: 'ACTION', desc: 'Xóa dòng theo Key trong bảng.', config: { operation: 'delete_record', storeId: '', key: '' } },
+      { type: 'datastore', name: 'KV · Đọc khóa (GET)', kind: 'SEARCH', desc: 'Đọc giá trị nhanh có TTL.', config: { operation: 'get', key: 'alert:{{trigger.title}}' } },
+      { type: 'datastore', name: 'KV · Lưu khóa (SET)', kind: 'ACTION', desc: 'Ghi giá trị kèm TTL tự hết hạn.', config: { operation: 'set', key: 'alert:{{trigger.title}}', value: 'seen', ttlSeconds: 1800 } },
+      { type: 'datastore', name: 'KV · Tăng bộ đếm (INCREMENT)', kind: 'ACTION', desc: 'Cộng thêm 1 (hoặc N) vào khóa số.', config: { operation: 'increment', key: 'counter:daily', delta: 1 } },
+      { type: 'datastore', name: 'KV · Xóa khóa (DELETE)', kind: 'ACTION', desc: 'Xóa vĩnh viễn khóa khỏi KV.', config: { operation: 'delete', key: 'alert:{{trigger.title}}' } },
     ],
   },
   {
@@ -299,6 +304,11 @@ const state = {
   runs: [],
   runsFlowFilter: '',
   datastore: [],
+  stores: [],
+  activeStoreId: null,
+  storeDraft: null, // { store, rows: [{ uid, origKey, key, data, dirty, isNew, selected }], deletedKeys: [], dirty: false }
+  editingStoreId: null,
+  storeDialogCallback: null,
   selectedFlowId: null,
   draftFlow: null,
   dirty: false,
@@ -528,7 +538,7 @@ function flowUrlSlug(flow) {
   return encodeURIComponent(flow.id);
 }
 
-function buildRoutePath({ view = state.activeView, tab = state.overviewTab, flow = state.draftFlow, historyOpen = state.historyOpen, runId = state.viewingRunId } = {}) {
+function buildRoutePath({ view = state.activeView, tab = state.overviewTab, flow = state.draftFlow, historyOpen = state.historyOpen, runId = state.viewingRunId, storeId = state.activeStoreId } = {}) {
   if (view === 'templates') return '/templates';
   if (view === 'webhooks') return '/webhooks';
   if (view === 'editor') {
@@ -539,6 +549,7 @@ function buildRoutePath({ view = state.activeView, tab = state.overviewTab, flow
     return `/workflows/${slug}`;
   }
   const safeTab = VALID_OV_TABS.has(tab) ? tab : 'workflows';
+  if (safeTab === 'datastore' && storeId) return `/datastore/${encodeURIComponent(storeId)}`;
   return `/${safeTab}`;
 }
 
@@ -549,6 +560,10 @@ function buildDocumentTitle({ view = state.activeView, tab = state.overviewTab, 
   if (view === 'editor') {
     const name = flow?.name || 'Quy trình mới';
     return `${name} — ${base}`;
+  }
+  if (tab === 'datastore' && state.activeStoreId) {
+    const st = state.stores.find(s => s.id === state.activeStoreId);
+    if (st) return `${st.name} · Bảng dữ liệu — ${base}`;
   }
   return `${TAB_TITLES[tab] || 'Tổng quan'} — ${base}`;
 }
@@ -577,8 +592,18 @@ async function applyRouteFromUrl({ replace = true } = {}) {
     syncUrl('/workflows', { replace: true });
     return;
   }
+  const storeRouteMatch = /^\/datastore\/([^/]+)$/.exec(rawPath);
+  if (storeRouteMatch) {
+    let storeId = '';
+    try { storeId = decodeURIComponent(storeRouteMatch[1]); } catch { storeId = storeRouteMatch[1]; }
+    switchView('overview', 'datastore', { skipUrl: true });
+    await openStoreDetail(storeId, { skipUrl: true });
+    syncUrl(`/datastore/${encodeURIComponent(state.activeStoreId || '')}`.replace(/\/$/, '') || '/datastore', { replace: true });
+    return;
+  }
   const singleTab = rawPath.slice(1);
   if (VALID_OV_TABS.has(singleTab)) {
+    if (singleTab === 'datastore') state.activeStoreId = null;
     switchView('overview', singleTab, { skipUrl: true });
     syncUrl(`/${singleTab}`, { replace });
     return;
@@ -687,7 +712,12 @@ function switchOverviewTab(tab, { skipUrl = false, replace = false } = {}) {
   if (tab === 'credentials') loadConnections();
   if (tab === 'executions') loadRuns();
   if (tab === 'variables') loadVariables();
-  if (tab === 'datastore') loadDatastore();
+  if (tab === 'datastore') {
+    loadStores();
+    loadDatastore();
+    if (state.activeStoreId) openStoreDetail(state.activeStoreId, { skipUrl: true });
+    else renderStoresView();
+  }
   if (!skipUrl && state.activeView === 'overview') {
     syncUrl(buildRoutePath({ view: 'overview', tab }), { replace });
   }
@@ -770,6 +800,14 @@ async function loadVariables() {
   const data = await api('/api/variables');
   state.variables = data.variables || [];
   renderVariablesTab();
+}
+
+async function loadStores() {
+  try {
+    const data = await api('/api/stores');
+    state.stores = data.stores || [];
+  } catch { state.stores = []; }
+  if (!state.activeStoreId) renderStoresView();
 }
 
 async function loadDatastore() {
@@ -1256,11 +1294,320 @@ function renderWebhooksView() {
   }));
 }
 
+function colTypeBadge(type) {
+  if (type === 'number') return '#';
+  if (type === 'boolean') return '✓';
+  if (type === 'date') return '📅';
+  return 'T';
+}
+
+function openStoreDialog(store = null, opts = {}) {
+  state.editingStoreId = store?.id || null;
+  state.storeDialogCallback = typeof opts.onCreated === 'function' ? opts.onCreated : null;
+  const dialog = document.getElementById('store-dialog');
+  document.getElementById('store-dialog-title').textContent = store ? `Sửa bảng: ${store.name}` : 'Tạo bảng dữ liệu mới';
+  document.getElementById('store-name-input').value = store?.name || '';
+  document.getElementById('store-desc-input').value = store?.description || '';
+  document.getElementById('store-cols-input').value = '';
+  document.getElementById('store-init-cols-wrap').hidden = Boolean(store);
+  dialog.showModal();
+  document.getElementById('store-name-input').focus();
+}
+
+function renderStoresView() {
+  const listView = document.getElementById('stores-list-view');
+  const detailView = document.getElementById('store-detail-view');
+  const host = document.getElementById('stores-rows');
+  if (!listView || !detailView || !host) return;
+  listView.hidden = Boolean(state.activeStoreId);
+  detailView.hidden = !state.activeStoreId;
+  if (state.activeStoreId) return;
+
+  const q = String(document.getElementById('store-search')?.value || '').trim().toLowerCase();
+  const items = state.stores.filter(s => !q || `${s.name} ${s.description}`.toLowerCase().includes(q));
+  if (!items.length) {
+    const empty = el('div', 'panel-card');
+    empty.append(el('p', 'muted', q ? 'Không có bảng dữ liệu phù hợp.' : 'Chưa có bảng dữ liệu nào. Bấm "+ Tạo bảng dữ liệu" để tạo bảng nhiều cột kiểu Make.com.'));
+    host.replaceChildren(empty);
+    return;
+  }
+
+  host.replaceChildren(...items.map(s => {
+    const row = el('div', 'n8n-row is-clickable');
+    const main = el('div', 'n8n-row-main');
+    const iconDot = el('span', 'picker-app-icon');
+    iconDot.style.width = '36px'; iconDot.style.height = '36px'; iconDot.style.background = '#0e7490';
+    iconDot.append(makeIcon('datastore', 18));
+    const text = el('div', 'n8n-row-text');
+    const title = el('div', 'n8n-row-title');
+    title.append(el('span', '', s.name), el('span', 'badge', `${(s.columns || []).length} cột`));
+    const metaParts = [`${s.recordCount || 0} dòng`];
+    if (s.description) metaParts.push(s.description);
+    metaParts.push(`Cập nhật ${formatDate(s.updatedAt || s.createdAt)}`);
+    text.append(title, el('div', 'n8n-row-meta', metaParts.join(' · ')));
+    main.append(iconDot, text);
+
+    const right = el('div', 'n8n-row-right');
+    right.append(el('span', `pill-chip ${s.usedByCount > 0 ? 'brand' : 'off'}`, `${s.usedByCount || 0} quy trình`));
+    const openBtn = el('button', 'btn-ghost btn-sm', 'Mở bảng');
+    openBtn.type = 'button';
+    openBtn.addEventListener('click', ev => { ev.stopPropagation(); openStoreDetail(s.id); });
+    right.append(openBtn);
+    if (state.me?.canEdit) {
+      const delBtn = el('button', 'btn-danger btn-sm', 'Xóa');
+      delBtn.type = 'button';
+      delBtn.addEventListener('click', async ev => {
+        ev.stopPropagation();
+        const warnUsed = s.usedByCount > 0 ? ` Lưu ý: ${s.usedByCount} quy trình đang tham chiếu bảng này.` : '';
+        const ok = await showConfirmDialog({
+          title: 'Xóa bảng dữ liệu?',
+          message: `Bảng "${s.name}" cùng toàn bộ ${s.recordCount || 0} dòng sẽ bị xóa vĩnh viễn.${warnUsed}`,
+          confirmLabel: 'Xóa bảng',
+          cancelLabel: 'Hủy',
+          danger: true,
+        });
+        if (!ok) return;
+        await api(`/api/stores/${encodeURIComponent(s.id)}`, { method: 'DELETE' });
+        toast('Đã xóa bảng dữ liệu.');
+        await loadStores();
+      });
+      right.append(delBtn);
+    }
+    row.append(main, right);
+    row.addEventListener('click', () => openStoreDetail(s.id));
+    return row;
+  }));
+}
+
+async function openStoreDetail(storeId, { skipUrl = false } = {}) {
+  try {
+    const res = await api(`/api/stores/${encodeURIComponent(storeId)}/records?limit=1000`);
+    state.activeStoreId = res.store.id;
+    state.storeDraft = {
+      store: res.store,
+      rows: (res.records || []).map((r, i) => ({
+        uid: `r_${i}_${r.key}`,
+        origKey: r.key,
+        key: r.key,
+        data: { ...(r.data || {}) },
+        createdAt: r.createdAt,
+        updatedAt: r.updatedAt,
+        dirty: false,
+        isNew: false,
+        selected: false,
+      })),
+      deletedKeys: [],
+      dirty: false,
+    };
+    const idx = state.stores.findIndex(s => s.id === res.store.id);
+    if (idx >= 0) state.stores[idx] = res.store;
+    else state.stores.unshift(res.store);
+    if (!skipUrl) syncUrl(`/datastore/${encodeURIComponent(res.store.id)}`);
+    renderStoresView();
+    renderStoreGrid();
+  } catch (err) {
+    toast(err.message || 'Không tìm thấy bảng dữ liệu.');
+    state.activeStoreId = null;
+    state.storeDraft = null;
+    renderStoresView();
+  }
+}
+
+function syncStoreToolbar() {
+  const draft = state.storeDraft;
+  const canEdit = Boolean(state.me?.canEdit);
+  const saveBtn = document.getElementById('store-save-btn');
+  const discBtn = document.getElementById('store-discard-btn');
+  const delBtn = document.getElementById('store-delete-selected-btn');
+  const selectedCount = draft ? draft.rows.filter(r => r.selected).length : 0;
+  if (saveBtn) saveBtn.disabled = !canEdit || !draft?.dirty;
+  if (discBtn) discBtn.disabled = !canEdit || !draft?.dirty;
+  if (delBtn) {
+    delBtn.disabled = !canEdit || selectedCount === 0;
+    delBtn.textContent = selectedCount > 0 ? `Xóa đã chọn (${selectedCount})` : 'Xóa đã chọn';
+  }
+  const usageEl = document.getElementById('store-detail-usage');
+  if (usageEl && draft?.store) {
+    usageEl.textContent = `${draft.rows.length} / 1.000 dòng · ${draft.store.usedByCount || 0} quy trình`;
+    usageEl.className = `pill-chip ${draft.store.usedByCount > 0 ? 'brand' : 'off'}`;
+  }
+}
+
+function renderStoreGrid() {
+  const draft = state.storeDraft;
+  const wrap = document.getElementById('store-grid-wrap');
+  const nameEl = document.getElementById('store-detail-name');
+  if (!wrap || !draft) return;
+  if (nameEl) nameEl.textContent = draft.store.name;
+  syncStoreToolbar();
+
+  const canEdit = Boolean(state.me?.canEdit);
+  const cols = draft.store.columns || [];
+  const q = String(document.getElementById('store-rec-search')?.value || '').trim().toLowerCase();
+  const visibleRows = draft.rows.filter(r => {
+    if (!q) return true;
+    if (String(r.key || '').toLowerCase().includes(q)) return true;
+    return Object.values(r.data || {}).some(v => String(v ?? '').toLowerCase().includes(q));
+  });
+
+  const table = el('table', 'store-grid');
+  const thead = document.createElement('thead');
+  const hr = document.createElement('tr');
+
+  const chkTh = el('th', 'store-chk-col');
+  const allChk = el('input'); allChk.type = 'checkbox'; allChk.disabled = !canEdit || !visibleRows.length;
+  allChk.checked = visibleRows.length > 0 && visibleRows.every(r => r.selected);
+  allChk.addEventListener('change', () => {
+    visibleRows.forEach(r => { r.selected = allChk.checked; });
+    renderStoreGrid();
+  });
+  chkTh.append(allChk);
+  hr.append(chkTh);
+
+  const keyTh = document.createElement('th');
+  keyTh.append(el('span', 'col-type-badge', '🔑'), el('span', '', 'key'));
+  hr.append(keyTh);
+
+  cols.forEach(c => {
+    const th = document.createElement('th');
+    th.append(el('span', 'col-type-badge', colTypeBadge(c.type)), el('span', '', c.name));
+    if (canEdit) {
+      const rmCol = el('button', 'col-rm-btn', '×');
+      rmCol.type = 'button';
+      rmCol.title = `Xóa cột "${c.name}"`;
+      rmCol.addEventListener('click', async () => {
+        const ok = await showConfirmDialog({
+          title: `Xóa cột "${c.name}"?`,
+          message: 'Cột sẽ bị ẩn khỏi cấu trúc bảng (dữ liệu đã lưu cũ vẫn an toàn cho đến khi ghi đè).',
+          confirmLabel: 'Xóa cột',
+          cancelLabel: 'Hủy',
+          danger: true,
+        });
+        if (!ok) return;
+        const nextCols = cols.filter(x => x.name !== c.name);
+        const res = await api(`/api/stores/${encodeURIComponent(draft.store.id)}`, {
+          method: 'PUT',
+          body: JSON.stringify({ columns: nextCols }),
+        });
+        draft.store = res.store;
+        renderStoreGrid();
+        toast(`Đã xóa cột "${c.name}".`);
+      });
+      th.append(rmCol);
+    }
+    hr.append(th);
+  });
+
+  const updTh = document.createElement('th');
+  updTh.textContent = 'updatedAt';
+  hr.append(updTh);
+  thead.append(hr);
+
+  const tbody = document.createElement('tbody');
+  if (!visibleRows.length) {
+    const tr = document.createElement('tr');
+    const td = el('td', 'muted store-empty-cell', q ? 'Không có dòng nào khớp bộ lọc.' : 'Bảng chưa có dữ liệu. Bấm "+ Thêm dòng" để nhập nhanh hoặc ghi từ quy trình.');
+    td.colSpan = cols.length + 3;
+    tr.append(td);
+    tbody.append(tr);
+  } else {
+    visibleRows.forEach(rowObj => {
+      const tr = document.createElement('tr');
+      if (rowObj.dirty || rowObj.isNew) tr.className = 'is-dirty-row';
+
+      const chkTd = el('td', 'store-chk-col');
+      const chk = el('input'); chk.type = 'checkbox'; chk.checked = rowObj.selected; chk.disabled = !canEdit;
+      chk.addEventListener('change', () => { rowObj.selected = chk.checked; syncStoreToolbar(); });
+      chkTd.append(chk);
+      tr.append(chkTd);
+
+      const keyTd = document.createElement('td');
+      const keyInp = el('input', 'cell-input mono');
+      keyInp.value = rowObj.key;
+      keyInp.placeholder = 'Tự sinh 16 ký tự nếu trống';
+      keyInp.disabled = !canEdit;
+      keyInp.addEventListener('input', () => {
+        rowObj.key = keyInp.value;
+        rowObj.dirty = true;
+        draft.dirty = true;
+        tr.classList.add('is-dirty-row');
+        syncStoreToolbar();
+      });
+      keyTd.append(keyInp);
+      tr.append(keyTd);
+
+      cols.forEach(c => {
+        const td = document.createElement('td');
+        const val = rowObj.data[c.name];
+        if (c.type === 'boolean') {
+          const bSel = el('select', 'cell-input');
+          bSel.disabled = !canEdit;
+          [['', '—'], ['true', 'true'], ['false', 'false']].forEach(([v, l]) => {
+            bSel.append(new Option(l, v, false, (val === true ? 'true' : (val === false ? 'false' : '')) === v));
+          });
+          bSel.addEventListener('change', () => {
+            rowObj.data[c.name] = bSel.value === '' ? null : (bSel.value === 'true');
+            rowObj.dirty = true; draft.dirty = true; tr.classList.add('is-dirty-row'); syncStoreToolbar();
+          });
+          td.append(bSel);
+        } else {
+          const inp = el('input', 'cell-input');
+          inp.type = c.type === 'number' ? 'number' : (c.type === 'date' ? 'date' : 'text');
+          if (c.type === 'number') inp.step = 'any';
+          inp.value = val === null || val === undefined ? '' : String(val);
+          inp.disabled = !canEdit;
+          inp.addEventListener('input', () => {
+            rowObj.data[c.name] = c.type === 'number' ? (inp.value === '' ? null : Number(inp.value)) : inp.value;
+            rowObj.dirty = true; draft.dirty = true; tr.classList.add('is-dirty-row'); syncStoreToolbar();
+          });
+          td.append(inp);
+        }
+        tr.append(td);
+      });
+
+      const updTd = el('td', 'muted store-date-cell', rowObj.updatedAt ? formatDate(rowObj.updatedAt) : 'Mới');
+      tr.append(updTd);
+      tbody.append(tr);
+    });
+  }
+
+  table.append(thead, tbody);
+  wrap.replaceChildren(table);
+}
+
+function exportStoreCsv() {
+  const draft = state.storeDraft;
+  if (!draft) return;
+  const cols = draft.store.columns || [];
+  const header = ['key', ...cols.map(c => c.name), 'createdAt', 'updatedAt'];
+  const esc = v => {
+    const s = v === null || v === undefined ? '' : (typeof v === 'object' ? JSON.stringify(v) : String(v));
+    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const lines = [header.map(esc).join(',')];
+  draft.rows.forEach(r => {
+    lines.push([
+      r.key,
+      ...cols.map(c => r.data[c.name]),
+      r.createdAt || '',
+      r.updatedAt || '',
+    ].map(esc).join(','));
+  });
+  const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${draft.store.name.replace(/[^a-zA-Z0-9_-]+/g, '_') || 'datastore'}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+  toast('Đã xuất CSV.');
+}
+
 function renderDatastoreView() {
   const host = document.getElementById('ds-list');
   if (!state.datastore.length) {
     const empty = el('div', 'panel-card');
-    empty.append(el('p', 'muted', 'Bảng dữ liệu đang trống.'));
+    empty.append(el('p', 'muted', 'Chưa có khóa KV/TTL nào.'));
     host.replaceChildren(empty);
     return;
   }
@@ -3380,10 +3727,106 @@ function renderInspectorDrawer() {
     stack.append(ol, mkField('Giá trị', cfg.value, v => { cfg.value = v; }));
   } else if (node.type === 'datastore') {
     const opSel = el('select'); opSel.disabled = !canEdit;
-    [['get', 'Đọc (GET)'], ['set', 'Ghi (SET)'], ['increment', 'Tăng bộ đếm (INCREMENT)'], ['delete', 'Xóa (DELETE)']].forEach(([v, l]) => opSel.append(new Option(l, v, false, v === (cfg.operation || 'get'))));
-    opSel.addEventListener('change', () => { cfg.operation = opSel.value; setDirty(true); });
+    const ogStore = document.createElement('optgroup'); ogStore.label = 'Bảng dữ liệu (Data Store)';
+    [
+      ['add_replace', 'Thêm / Ghi đè dòng (Add / Replace)'],
+      ['get_record', 'Lấy 1 dòng theo Key (Get Record)'],
+      ['search_records', 'Tìm kiếm dòng theo cột (Search)'],
+      ['update_record', 'Cập nhật dòng (Update Record)'],
+      ['delete_record', 'Xóa dòng theo Key (Delete Record)'],
+      ['count_records', 'Đếm số dòng (Count Records)'],
+    ].forEach(([v, l]) => ogStore.append(new Option(l, v, false, v === (cfg.operation || 'get'))));
+    const ogKv = document.createElement('optgroup'); ogKv.label = 'KV / TTL (Chống spam & Cache)';
+    [
+      ['get', 'KV · Đọc khóa (GET)'],
+      ['set', 'KV · Ghi khóa (SET)'],
+      ['increment', 'KV · Tăng bộ đếm (INCREMENT)'],
+      ['delete', 'KV · Xóa khóa (DELETE)'],
+    ].forEach(([v, l]) => ogKv.append(new Option(l, v, false, v === (cfg.operation || 'get'))));
+    opSel.append(ogStore, ogKv);
+    opSel.addEventListener('change', () => { cfg.operation = opSel.value; setDirty(true); renderInspectorDrawer(); });
     const ol = el('label', '', 'Thao tác'); ol.append(opSel);
-    stack.append(ol, mkField('Khóa (Key)', cfg.key, v => { cfg.key = v; }), mkField('Giá trị (SET)', cfg.value, v => { cfg.value = v; }), mkField('TTL giây (0 = vĩnh viễn)', cfg.ttlSeconds ?? 0, v => { cfg.ttlSeconds = Number(v || 0); }, { type: 'number' }));
+    stack.append(ol);
+
+    const curOp = String(cfg.operation || 'get').toLowerCase();
+    const isStoreOp = ['add_replace', 'get_record', 'search_records', 'update_record', 'delete_record', 'count_records'].includes(curOp);
+
+    if (isStoreOp) {
+      const storeWrap = el('label', '', 'Bảng dữ liệu');
+      const storeRow = el('div', 'cred-picker-row');
+      const stSel = el('select'); stSel.disabled = !canEdit;
+      stSel.append(new Option('— Chọn bảng dữ liệu —', '', false, !cfg.storeId));
+      state.stores.forEach(s => stSel.append(new Option(`${s.name} (${(s.columns || []).length} cột)`, s.id, false, s.id === cfg.storeId)));
+      stSel.addEventListener('change', () => { cfg.storeId = stSel.value || ''; setDirty(true); renderInspectorDrawer(); });
+      storeRow.append(stSel);
+      if (canEdit) {
+        const addStBtn = el('button', 'btn-ghost btn-sm cred-quick-add');
+        addStBtn.type = 'button';
+        addStBtn.title = 'Tạo bảng dữ liệu mới';
+        addStBtn.append(makeIcon('plus', 14));
+        addStBtn.addEventListener('click', () => {
+          openStoreDialog(null, {
+            onCreated: newStore => {
+              cfg.storeId = newStore.id;
+              setDirty(true);
+              renderInspectorDrawer();
+            },
+          });
+        });
+        storeRow.append(addStBtn);
+      }
+      storeWrap.append(storeRow);
+      stack.append(storeWrap);
+
+      const selStore = state.stores.find(s => s.id === cfg.storeId);
+      const cols = selStore?.columns || [];
+
+      if (curOp === 'add_replace' || curOp === 'update_record') {
+        stack.append(mkField(
+          curOp === 'add_replace' ? 'Key (để trống = tự sinh ngẫu nhiên 16 ký tự)' : 'Key dòng cần cập nhật *',
+          cfg.key,
+          v => { cfg.key = v; },
+        ));
+        if (!cfg.record || typeof cfg.record !== 'object' || Array.isArray(cfg.record)) cfg.record = {};
+        if (cols.length > 0) {
+          stack.append(el('small', 'muted', 'Các cột của bảng (kéo-thả biến từ INPUT vào từng ô):'));
+          cols.forEach(c => {
+            stack.append(mkField(`${c.name} (${c.type})`, cfg.record[c.name] ?? '', v => {
+              cfg.record[c.name] = v;
+            }));
+          });
+        } else {
+          stack.append(buildKeyValueOrJsonEditor({
+            id: `ds_rec_${node.id}`,
+            label: 'Dữ liệu dòng (Fields / JSON)',
+            valueObj: cfg.record,
+            onChange: obj => { cfg.record = obj; },
+            canEdit,
+          }));
+        }
+      } else if (curOp === 'get_record' || curOp === 'delete_record') {
+        stack.append(mkField('Key dòng *', cfg.key, v => { cfg.key = v; }));
+      } else {
+        stack.append(mkField('Tìm nhanh toàn bảng (tùy chọn)', cfg.query, v => { cfg.query = v; }));
+        const colSel = el('select'); colSel.disabled = !canEdit;
+        colSel.append(new Option('— Không lọc cột —', '', false, !cfg.filterColumn));
+        colSel.append(new Option('key (khóa chính)', 'key', false, cfg.filterColumn === 'key'));
+        cols.forEach(c => colSel.append(new Option(`${c.name} (${c.type})`, c.name, false, cfg.filterColumn === c.name)));
+        colSel.addEventListener('change', () => { cfg.filterColumn = colSel.value; setDirty(true); });
+        const cl = el('label', '', 'Lọc theo cột'); cl.append(colSel);
+
+        const fOpSel = el('select'); fOpSel.disabled = !canEdit;
+        [['equals', '='], ['not_equals', '!='], ['contains', 'Chứa'], ['gt', '>'], ['gte', '>='], ['lt', '<'], ['lte', '<='], ['exists', 'Tồn tại'], ['not_exists', 'Không tồn tại']].forEach(([v, l]) => fOpSel.append(new Option(l, v, false, v === (cfg.filterOperator || 'equals'))));
+        fOpSel.addEventListener('change', () => { cfg.filterOperator = fOpSel.value; setDirty(true); });
+        const fol = el('label', '', 'Toán tử lọc'); fol.append(fOpSel);
+        stack.append(cl, fol, mkField('Giá trị lọc', cfg.filterValue, v => { cfg.filterValue = v; }));
+        if (curOp === 'search_records') {
+          stack.append(mkField('Số dòng tối đa', cfg.limit ?? 50, v => { cfg.limit = Number(v || 50); }, { type: 'number' }));
+        }
+      }
+    } else {
+      stack.append(mkField('Khóa (Key)', cfg.key, v => { cfg.key = v; }), mkField('Giá trị (SET)', cfg.value, v => { cfg.value = v; }), mkField('TTL giây (0 = vĩnh viễn)', cfg.ttlSeconds ?? 0, v => { cfg.ttlSeconds = Number(v || 0); }, { type: 'number' }));
+    }
   } else if (node.type === 'text_parser') {
     const opSel = el('select'); opSel.disabled = !canEdit;
     [['trim_lower', 'Cắt & chữ thường'], ['trim_upper', 'Cắt & chữ HOA'], ['split', 'Tách mảng (Split)'], ['replace', 'Thay thế chuỗi'], ['substring', 'Cắt vị trí'], ['regex_extract', 'Regex Extract']].forEach(([v, l]) => opSel.append(new Option(l, v, false, v === (cfg.operation || 'trim_lower'))));
@@ -4109,6 +4552,157 @@ function bindEvents() {
   // Other views & dialogs
   document.getElementById('refresh-webhooks-btn').addEventListener('click', async () => { await loadFlows(); renderWebhooksView(); });
   document.getElementById('refresh-ds-btn').addEventListener('click', loadDatastore);
+  document.getElementById('store-search')?.addEventListener('input', renderStoresView);
+  document.getElementById('add-store-btn')?.addEventListener('click', () => openStoreDialog(null));
+  document.getElementById('store-back-btn')?.addEventListener('click', async () => {
+    state.activeStoreId = null;
+    state.storeDraft = null;
+    syncUrl('/datastore');
+    await loadStores();
+  });
+  document.getElementById('store-rename-btn')?.addEventListener('click', () => {
+    if (state.storeDraft?.store) openStoreDialog(state.storeDraft.store);
+  });
+  document.getElementById('store-export-csv-btn')?.addEventListener('click', exportStoreCsv);
+  document.getElementById('store-rec-search')?.addEventListener('input', renderStoreGrid);
+  document.getElementById('store-add-row-btn')?.addEventListener('click', () => {
+    const draft = state.storeDraft;
+    if (!draft) return;
+    const data = {};
+    (draft.store.columns || []).forEach(c => { data[c.name] = c.type === 'number' || c.type === 'boolean' ? null : ''; });
+    draft.rows.unshift({
+      uid: `new_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      origKey: '',
+      key: '',
+      data,
+      createdAt: 0,
+      updatedAt: 0,
+      dirty: true,
+      isNew: true,
+      selected: false,
+    });
+    draft.dirty = true;
+    renderStoreGrid();
+  });
+  document.getElementById('store-save-btn')?.addEventListener('click', async () => {
+    const draft = state.storeDraft;
+    if (!draft || !draft.dirty) return;
+    const upserts = draft.rows.filter(r => r.dirty || r.isNew).map(r => ({ origKey: r.origKey, key: r.key, data: r.data }));
+    const deletes = [...draft.deletedKeys];
+    try {
+      const res = await api(`/api/stores/${encodeURIComponent(draft.store.id)}/records/batch`, {
+        method: 'PUT',
+        body: JSON.stringify({ upserts, deletes }),
+      });
+      draft.store = res.store;
+      draft.rows = (res.records || []).map((r, i) => ({
+        uid: `r_${i}_${r.key}`, origKey: r.key, key: r.key, data: { ...(r.data || {}) },
+        createdAt: r.createdAt, updatedAt: r.updatedAt, dirty: false, isNew: false, selected: false,
+      }));
+      draft.deletedKeys = [];
+      draft.dirty = false;
+      renderStoreGrid();
+      toast('Đã lưu thay đổi bảng dữ liệu.');
+    } catch (err) { toast(err.message); }
+  });
+  document.getElementById('store-discard-btn')?.addEventListener('click', () => {
+    if (state.storeDraft?.store?.id) openStoreDetail(state.storeDraft.store.id, { skipUrl: true });
+  });
+  document.getElementById('store-delete-selected-btn')?.addEventListener('click', async () => {
+    const draft = state.storeDraft;
+    if (!draft) return;
+    const picked = draft.rows.filter(r => r.selected);
+    if (!picked.length) return;
+    const ok = await showConfirmDialog({
+      title: `Xóa ${picked.length} dòng đã chọn?`,
+      message: 'Các dòng này sẽ bị xóa khỏi bảng (bấm Lưu thay đổi để hoàn tất, hoặc xóa ngay với dòng đã lưu).',
+      confirmLabel: 'Xóa ngay',
+      cancelLabel: 'Hủy',
+      danger: true,
+    });
+    if (!ok) return;
+    const savedKeys = picked.filter(r => !r.isNew && r.origKey).map(r => r.origKey);
+    if (savedKeys.length) {
+      await api(`/api/stores/${encodeURIComponent(draft.store.id)}/records/batch`, {
+        method: 'PUT',
+        body: JSON.stringify({ upserts: [], deletes: savedKeys }),
+      });
+    }
+    draft.rows = draft.rows.filter(r => !r.selected);
+    draft.dirty = draft.rows.some(r => r.dirty || r.isNew);
+    renderStoreGrid();
+    toast(`Đã xóa ${picked.length} dòng.`);
+  });
+
+  // Store Dialog
+  const storeDialog = document.getElementById('store-dialog');
+  const closeStoreDialog = () => { state.storeDialogCallback = null; storeDialog.close(); };
+  document.getElementById('store-dialog-close')?.addEventListener('click', closeStoreDialog);
+  document.getElementById('store-cancel-btn')?.addEventListener('click', closeStoreDialog);
+  storeDialog?.addEventListener('cancel', () => { state.storeDialogCallback = null; });
+  document.getElementById('store-form')?.addEventListener('submit', async ev => {
+    ev.preventDefault();
+    const name = document.getElementById('store-name-input').value.trim();
+    const description = document.getElementById('store-desc-input').value.trim();
+    const columnsRaw = document.getElementById('store-cols-input').value.trim();
+    if (!name) return;
+    try {
+      let savedStore = null;
+      if (state.editingStoreId) {
+        const res = await api(`/api/stores/${encodeURIComponent(state.editingStoreId)}`, {
+          method: 'PUT',
+          body: JSON.stringify({ name, description }),
+        });
+        savedStore = res.store;
+        if (state.storeDraft?.store?.id === savedStore.id) state.storeDraft.store = savedStore;
+        toast('Đã cập nhật bảng dữ liệu.');
+      } else {
+        const res = await api('/api/stores', {
+          method: 'POST',
+          body: JSON.stringify({ name, description, columns: columnsRaw }),
+        });
+        savedStore = res.store;
+        toast('Đã tạo bảng dữ liệu mới.');
+      }
+      const cb = state.storeDialogCallback;
+      state.storeDialogCallback = null;
+      storeDialog.close();
+      await loadStores();
+      if (state.activeStoreId && savedStore?.id === state.activeStoreId) renderStoreGrid();
+      if (cb && savedStore?.id) cb(savedStore);
+    } catch (err) { toast(err.message); }
+  });
+
+  // Add Column Dialog
+  const storeColDialog = document.getElementById('store-col-dialog');
+  document.getElementById('store-add-col-btn')?.addEventListener('click', () => {
+    if (!state.storeDraft?.store) return;
+    document.getElementById('store-col-name-input').value = '';
+    document.getElementById('store-col-type-select').value = 'text';
+    storeColDialog.showModal();
+    document.getElementById('store-col-name-input').focus();
+  });
+  document.getElementById('store-col-close')?.addEventListener('click', () => storeColDialog.close());
+  document.getElementById('store-col-cancel-btn')?.addEventListener('click', () => storeColDialog.close());
+  document.getElementById('store-col-form')?.addEventListener('submit', async ev => {
+    ev.preventDefault();
+    const draft = state.storeDraft;
+    if (!draft?.store) return;
+    const colName = document.getElementById('store-col-name-input').value.trim();
+    const colType = document.getElementById('store-col-type-select').value;
+    if (!colName) return;
+    try {
+      const nextCols = [...(draft.store.columns || []), { name: colName, type: colType }];
+      const res = await api(`/api/stores/${encodeURIComponent(draft.store.id)}`, {
+        method: 'PUT',
+        body: JSON.stringify({ columns: nextCols }),
+      });
+      draft.store = res.store;
+      storeColDialog.close();
+      renderStoreGrid();
+      toast(`Đã thêm cột "${colName}".`);
+    } catch (err) { toast(err.message); }
+  });
   document.getElementById('refresh-runs-btn').addEventListener('click', loadRuns);
   document.getElementById('clear-runs-filter-btn').addEventListener('click', () => { state.runsFlowFilter = ''; loadRuns(); });
 
@@ -4243,6 +4837,13 @@ function bindEvents() {
     document.getElementById('add-cred-btn').hidden = false;
     document.getElementById('add-var-btn').hidden = false;
     document.getElementById('ds-form-card').hidden = false;
+    document.getElementById('add-store-btn').hidden = false;
+    document.getElementById('store-rename-btn').hidden = false;
+    document.getElementById('store-add-col-btn').hidden = false;
+    document.getElementById('store-add-row-btn').hidden = false;
+    document.getElementById('store-save-btn').hidden = false;
+    document.getElementById('store-discard-btn').hidden = false;
+    document.getElementById('store-delete-selected-btn').hidden = false;
   }
 
   try {
@@ -4250,6 +4851,6 @@ function bindEvents() {
     state.templates = tpl.templates || [];
   } catch { state.templates = []; }
 
-  await Promise.all([loadOverview(), loadFlows(), loadConnections(), loadVariables()]);
+  await Promise.all([loadOverview(), loadFlows(), loadConnections(), loadVariables(), loadStores()]);
   await applyRouteFromUrl({ replace: true });
 })();

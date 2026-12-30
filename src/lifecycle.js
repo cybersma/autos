@@ -9,6 +9,8 @@ export const PRODUCT_TABLES = [
   'autos_connections',
   'autos_flows',
   'autos_datastore',
+  'autos_stores',
+  'autos_store_records',
   'autos_variables',
 ];
 
