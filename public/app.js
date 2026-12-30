@@ -305,7 +305,7 @@ const state = {
   lastWebhookToken: '',
   lastTestResult: null,
   latestRunPayload: null,
-  outputViewMode: 'tree',
+  outputViewMode: 'json',
   kvModes: {},
   zoom: 1,
   lastFocusedInput: null,
@@ -2190,36 +2190,304 @@ function buildKeyValueOrJsonEditor({ id, label, valueObj, onChange, canEdit, all
   return wrap;
 }
 
-function buildOutputViewer(runRes) {
-  const box = el('div', 'out-viewer');
-  const head = el('div', 'kv-head');
-  head.append(el('span', '', `OUTPUT (${runRes.status} · ${runRes.durationMs} ms)`));
-  const tabs = el('div', 'seg-tabs');
-  const tBtn = el('button', `seg-tab${state.outputViewMode === 'tree' ? ' is-active' : ''}`, 'Cây JSON');
-  tBtn.type = 'button';
-  const rBtn = el('button', `seg-tab${state.outputViewMode === 'raw' ? ' is-active' : ''}`, 'Raw');
-  rBtn.type = 'button';
-  tabs.append(tBtn, rBtn);
-  head.append(tabs);
+function jpSpan(cls, text) {
+  const s = document.createElement('span');
+  s.className = cls;
+  s.textContent = text;
+  return s;
+}
 
-  const view = el('div');
-  const payload = runRes.data ?? { message: runRes.message };
-  const render = () => {
-    tBtn.classList.toggle('is-active', state.outputViewMode === 'tree');
-    rBtn.classList.toggle('is-active', state.outputViewMode === 'raw');
-    if (state.outputViewMode === 'tree' && payload && typeof payload === 'object') {
-      const tw = el('div', 'out-tree-wrap');
-      Object.keys(payload).forEach(k => tw.append(buildJsonTreeNode(k, payload[k], k, { draggable: false, depth: 0 })));
-      view.replaceChildren(tw);
-    } else {
-      view.replaceChildren(el('div', 'output-box', JSON.stringify(payload, null, 2)));
+function appendSyntaxJsonLines(value, container, depth = 0, keyName = null, hasComma = false) {
+  const makeLine = d => {
+    const row = el('div', 'jp-line');
+    for (let i = 0; i < d; i += 1) row.append(el('span', 'jp-indent'));
+    return row;
+  };
+  const addKey = row => {
+    if (keyName !== null) {
+      row.append(jpSpan('jp-key', JSON.stringify(String(keyName))), jpSpan('jp-punct', ': '));
     }
   };
-  tBtn.addEventListener('click', () => { state.outputViewMode = 'tree'; render(); });
-  rBtn.addEventListener('click', () => { state.outputViewMode = 'raw'; render(); });
-  render();
-  box.append(head, view);
-  return box;
+  const comma = hasComma ? ',' : '';
+
+  if (value === null || value === undefined) {
+    const row = makeLine(depth);
+    addKey(row);
+    row.append(jpSpan('jp-null', value === null ? 'null' : 'undefined'));
+    if (comma) row.append(jpSpan('jp-punct', comma));
+    container.append(row);
+    return;
+  }
+  if (typeof value === 'boolean') {
+    const row = makeLine(depth);
+    addKey(row);
+    row.append(jpSpan('jp-bool', String(value)));
+    if (comma) row.append(jpSpan('jp-punct', comma));
+    container.append(row);
+    return;
+  }
+  if (typeof value === 'number') {
+    const row = makeLine(depth);
+    addKey(row);
+    row.append(jpSpan('jp-num', String(value)));
+    if (comma) row.append(jpSpan('jp-punct', comma));
+    container.append(row);
+    return;
+  }
+  if (typeof value === 'string') {
+    const row = makeLine(depth);
+    addKey(row);
+    row.append(jpSpan('jp-str', JSON.stringify(value)));
+    if (comma) row.append(jpSpan('jp-punct', comma));
+    container.append(row);
+    return;
+  }
+  if (Array.isArray(value)) {
+    const open = makeLine(depth);
+    addKey(open);
+    if (value.length === 0) {
+      open.append(jpSpan('jp-punct', `[]${comma}`));
+      container.append(open);
+      return;
+    }
+    open.append(jpSpan('jp-punct', '['));
+    container.append(open);
+    value.forEach((item, idx) => appendSyntaxJsonLines(item, container, depth + 1, null, idx < value.length - 1));
+    const close = makeLine(depth);
+    close.append(jpSpan('jp-punct', `]${comma}`));
+    container.append(close);
+    return;
+  }
+  if (typeof value === 'object') {
+    const keys = Object.keys(value);
+    const open = makeLine(depth);
+    addKey(open);
+    if (keys.length === 0) {
+      open.append(jpSpan('jp-punct', `{}${comma}`));
+      container.append(open);
+      return;
+    }
+    open.append(jpSpan('jp-punct', '{'));
+    container.append(open);
+    keys.forEach((k, idx) => appendSyntaxJsonLines(value[k], container, depth + 1, k, idx < keys.length - 1));
+    const close = makeLine(depth);
+    close.append(jpSpan('jp-punct', `}${comma}`));
+    container.append(close);
+    return;
+  }
+  const row = makeLine(depth);
+  addKey(row);
+  row.append(jpSpan('jp-str', JSON.stringify(String(value))));
+  if (comma) row.append(jpSpan('jp-punct', comma));
+  container.append(row);
+}
+
+function filterPayloadByQuery(payload, q) {
+  const needle = String(q || '').trim().toLowerCase();
+  if (!needle) return payload;
+  if (Array.isArray(payload)) {
+    return payload.filter(item => {
+      try { return JSON.stringify(item).toLowerCase().includes(needle); } catch { return String(item).toLowerCase().includes(needle); }
+    });
+  }
+  if (payload && typeof payload === 'object') {
+    const out = {};
+    Object.keys(payload).forEach(k => {
+      const val = payload[k];
+      let text = k;
+      try { text += ` ${JSON.stringify(val)}`; } catch { text += ` ${String(val)}`; }
+      if (text.toLowerCase().includes(needle)) out[k] = val;
+    });
+    return out;
+  }
+  return payload;
+}
+
+function buildOutputTable(payload) {
+  const wrap = el('div', 'output-table-wrap');
+  const table = el('table', 'output-table');
+  const thead = document.createElement('thead');
+  const tbody = document.createElement('tbody');
+
+  if (Array.isArray(payload) && payload.length > 0 && payload.every(r => r && typeof r === 'object' && !Array.isArray(r))) {
+    const cols = [...new Set(payload.flatMap(r => Object.keys(r)))];
+    const hr = document.createElement('tr');
+    cols.forEach(c => {
+      const th = document.createElement('th');
+      th.textContent = c;
+      hr.append(th);
+    });
+    thead.append(hr);
+    payload.forEach(rowObj => {
+      const tr = document.createElement('tr');
+      cols.forEach(c => {
+        const td = document.createElement('td');
+        const v = rowObj[c];
+        td.textContent = v === null || v === undefined ? String(v) : (typeof v === 'object' ? JSON.stringify(v) : String(v));
+        tr.append(td);
+      });
+      tbody.append(tr);
+    });
+  } else if (payload && typeof payload === 'object') {
+    const hr = document.createElement('tr');
+    ['Trường', 'Giá trị'].forEach(label => {
+      const th = document.createElement('th');
+      th.textContent = label;
+      hr.append(th);
+    });
+    thead.append(hr);
+    Object.keys(payload).forEach(k => {
+      const tr = document.createElement('tr');
+      const tdK = document.createElement('td');
+      tdK.className = 'out-tbl-key';
+      tdK.textContent = k;
+      const tdV = document.createElement('td');
+      const v = payload[k];
+      if (v === null) { tdV.className = 'jp-null'; tdV.textContent = 'null'; }
+      else if (typeof v === 'boolean') { tdV.className = 'jp-bool'; tdV.textContent = String(v); }
+      else if (typeof v === 'number') { tdV.className = 'jp-num'; tdV.textContent = String(v); }
+      else if (typeof v === 'object') { tdV.className = 'mono'; tdV.textContent = JSON.stringify(v); }
+      else { tdV.textContent = String(v); }
+      tr.append(tdK, tdV);
+      tbody.append(tr);
+    });
+  } else {
+    const tr = document.createElement('tr');
+    const td = document.createElement('td');
+    td.textContent = String(payload ?? '');
+    tr.append(td);
+    tbody.append(tr);
+  }
+  table.append(thead, tbody);
+  wrap.append(table);
+  return wrap;
+}
+
+function buildOutputPane(node, runRes) {
+  const pane = el('div', 'output-pane');
+  const head = el('div', 'pane-head output-pane-head');
+
+  const headLeft = el('div', 'output-head-left');
+  headLeft.append(el('strong', '', 'OUTPUT'));
+  if (runRes) {
+    const sym = runRes.status === 'success' ? '✓' : runRes.status === 'failed' ? '✗' : '–';
+    const badge = el('span', `out-status-badge ${runRes.status}`, sym);
+    badge.title = `${runRes.status} · ${runRes.durationMs} ms`;
+    headLeft.append(badge, el('small', 'muted', `${runRes.durationMs} ms`));
+  }
+
+  const headRight = el('div', 'output-head-right');
+  const tabs = el('div', 'seg-tabs');
+  const modeBtns = [
+    ['schema', 'Schema'],
+    ['table', 'Table'],
+    ['json', 'JSON'],
+  ].map(([mode, label]) => {
+    const b = el('button', `seg-tab${state.outputViewMode === mode ? ' is-active' : ''}`, label);
+    b.type = 'button';
+    b.dataset.mode = mode;
+    return b;
+  });
+  tabs.append(...modeBtns);
+
+  const payload = runRes ? (runRes.data ?? { message: runRes.message }) : null;
+  const copyBtn = el('button', 'icon-btn output-copy-btn');
+  copyBtn.type = 'button';
+  copyBtn.title = 'Sao chép JSON Output';
+  copyBtn.setAttribute('aria-label', 'Sao chép JSON Output');
+  copyBtn.disabled = !runRes;
+  copyBtn.append(makeIcon('copy', 14));
+  copyBtn.addEventListener('click', async () => {
+    if (!runRes) return;
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(payload, null, 2));
+      toast('Đã sao chép JSON Output.');
+    } catch {
+      toast('Không thể sao chép tự động trên trình duyệt này.');
+    }
+  });
+
+  headRight.append(tabs, copyBtn);
+  head.append(headLeft, headRight);
+  pane.append(head);
+
+  if (!runRes) {
+    const empty = el('div', 'output-empty');
+    empty.append(
+      el('p', 'muted', 'Chưa có dữ liệu Output cho module này. Bấm Chạy thử để xem kết quả chi tiết.'),
+    );
+    if (state.me?.canEdit) {
+      const runNow = el('button', 'btn-ghost btn-sm', 'Chạy thử ngay');
+      runNow.type = 'button';
+      runNow.addEventListener('click', () => document.getElementById('editor-run-btn')?.click());
+      empty.append(runNow);
+    }
+    pane.append(empty);
+    return pane;
+  }
+
+  let searchQuery = '';
+  const subbar = el('div', 'output-subbar');
+  const itemCount = el('small', 'muted', Array.isArray(payload) ? `${payload.length} items` : '1 item');
+  const searchInp = el('input', 'output-search');
+  searchInp.type = 'search';
+  searchInp.placeholder = 'Lọc output...';
+  searchInp.setAttribute('aria-label', 'Lọc output');
+  subbar.append(itemCount, searchInp);
+
+  const scroll = el('div', 'output-pane-scroll');
+  const renderContent = () => {
+    const curMode = ['schema', 'table', 'json'].includes(state.outputViewMode) ? state.outputViewMode : 'json';
+    state.outputViewMode = curMode;
+    modeBtns.forEach(b => b.classList.toggle('is-active', b.dataset.mode === curMode));
+
+    const nodes = [];
+    if (runRes.status === 'failed' && runRes.message) {
+      nodes.push(el('div', 'output-err-banner', runRes.message));
+    }
+
+    const filtered = filterPayloadByQuery(payload, searchQuery);
+    const hasFilter = Boolean(searchQuery.trim());
+    if (Array.isArray(filtered)) itemCount.textContent = hasFilter ? `${filtered.length} / ${payload.length} items` : `${filtered.length} items`;
+    else if (filtered && typeof filtered === 'object') {
+      const cnt = Object.keys(filtered).length;
+      itemCount.textContent = hasFilter ? `${cnt} trường khớp` : '1 item';
+    }
+
+    if (curMode === 'schema') {
+      if (filtered && typeof filtered === 'object') {
+        const tw = el('div', 'out-tree-wrap');
+        const keys = Object.keys(filtered);
+        if (!keys.length) tw.append(el('small', 'muted', 'Không có trường phù hợp.'));
+        else keys.forEach(k => tw.append(buildJsonTreeNode(k, filtered[k], k, { draggable: false, depth: 0 })));
+        nodes.push(tw);
+      } else {
+        nodes.push(el('div', 'output-box', String(filtered ?? '')));
+      }
+    } else if (curMode === 'table') {
+      nodes.push(buildOutputTable(filtered));
+    } else {
+      const pretty = el('div', 'json-pretty');
+      appendSyntaxJsonLines(filtered, pretty, 0, null, false);
+      nodes.push(pretty);
+    }
+    scroll.replaceChildren(...nodes);
+  };
+
+  modeBtns.forEach(b => {
+    b.addEventListener('click', () => {
+      state.outputViewMode = b.dataset.mode;
+      renderContent();
+    });
+  });
+  searchInp.addEventListener('input', () => {
+    searchQuery = searchInp.value;
+    renderContent();
+  });
+
+  renderContent();
+  pane.append(subbar, scroll);
+  return pane;
 }
 
 function buildConnectionPicker({ label, kind, filterFn, placeholder, value, canEdit, onChange, showKind = false }) {
@@ -2268,12 +2536,13 @@ function renderInspectorDrawer() {
 
   if (!state.draftFlow || !state.selection) {
     drawer.hidden = true;
-    drawer.classList.remove('is-split');
+    drawer.classList.remove('is-split', 'is-triple');
     return;
   }
   drawer.hidden = false;
   const isSplit = state.selection.kind === 'node' || state.selection.kind === 'edge';
   drawer.classList.toggle('is-split', isSplit);
+  drawer.classList.toggle('is-triple', state.selection.kind === 'node');
 
   const canEdit = Boolean(state.me?.canEdit);
   const g = ensureGraph(state.draftFlow);
@@ -2704,13 +2973,9 @@ function renderInspectorDrawer() {
   }
 
   const runRes = getNodeRunResult(node.id);
-  if (runRes) {
-    stack.append(buildOutputViewer(runRes));
-  }
-
   const rightPane = el('div', 'config-pane');
   rightPane.append(stack);
-  body.replaceChildren(buildInputTreePane(g, node.id, 'node'), rightPane);
+  body.replaceChildren(buildInputTreePane(g, node.id, 'node'), rightPane, buildOutputPane(node, runRes));
 }
 
 async function saveCurrentFlow() {
