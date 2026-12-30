@@ -20,6 +20,7 @@ const ICON_PATHS = {
   settings: ['M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z', 'M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3H9a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8V9a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1z'],
   search: ['M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z', 'M21 21l-4.3-4.3'],
   trash: ['M3 6h18', 'M8 6V4h8v2', 'M19 6l-1 14H6L5 6'],
+  copy: ['M9 9h10v10H9z', 'M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1'],
   play: ['M6 4l14 8-14 8V4z'],
   save: ['M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z', 'M17 21v-8H7v8', 'M7 3v5h8'],
   plus: ['M12 5v14', 'M5 12h14'],
@@ -148,14 +149,35 @@ const APP_CATALOG = [
     ],
   },
   {
-    id: 'chat_notify', name: 'Chat & Thông báo', color: '#2563eb', icon: 'chat',
-    desc: 'Microsoft Teams Card, Slack Block Kit, Telegram & Discord.',
+    id: 'slack', name: 'Slack', color: '#4a154b', icon: 'chat',
+    desc: 'Gửi thông báo Block Kit bằng Bot Access Token hoặc Webhook.',
     cats: ['popular', 'external'],
     modules: [
-      { type: 'chat_notify', name: 'Microsoft Teams Card', kind: 'ACTION', desc: 'Gửi AdaptiveCard v1.4 kèm nút liên kết.', config: { channel: 'teams', severity: 'info', title: '{{trigger.title}}', message: '{{trigger.message}}', linkUrl: '', linkLabel: 'Xem chi tiết' } },
-      { type: 'chat_notify', name: 'Slack Block Kit', kind: 'ACTION', desc: 'Gửi thông báo Block Kit chuẩn Slack.', config: { channel: 'slack', severity: 'info', title: '{{trigger.title}}', message: '{{trigger.message}}', linkUrl: '', linkLabel: 'Xem chi tiết' } },
-      { type: 'chat_notify', name: 'Telegram HTML', kind: 'ACTION', desc: 'Gửi tin nhắn HTML tới Bot/Nhóm Telegram.', config: { channel: 'telegram', severity: 'info', title: '{{trigger.title}}', message: '{{trigger.message}}', chatId: '' } },
-      { type: 'chat_notify', name: 'Discord Embed', kind: 'ACTION', desc: 'Gửi Embed có màu theo mức độ cảnh báo.', config: { channel: 'discord', severity: 'info', title: '{{trigger.title}}', message: '{{trigger.message}}' } },
+      { type: 'chat_notify', name: 'Gửi tin nhắn Slack', kind: 'ACTION', desc: 'Gửi thông báo Block Kit chuẩn Slack.', config: { channel: 'slack', slackChannel: '', severity: 'info', title: '{{trigger.title}}', message: '{{trigger.message}}', linkUrl: '', linkLabel: 'Xem chi tiết' } },
+    ],
+  },
+  {
+    id: 'teams', name: 'Microsoft Teams', color: '#4f46e5', icon: 'chat',
+    desc: 'Gửi AdaptiveCard v1.4 kèm nút liên kết tới kênh Teams.',
+    cats: ['popular', 'external'],
+    modules: [
+      { type: 'chat_notify', name: 'Gửi Microsoft Teams Card', kind: 'ACTION', desc: 'Gửi AdaptiveCard v1.4 kèm nút liên kết.', config: { channel: 'teams', severity: 'info', title: '{{trigger.title}}', message: '{{trigger.message}}', linkUrl: '', linkLabel: 'Xem chi tiết' } },
+    ],
+  },
+  {
+    id: 'telegram', name: 'Telegram', color: '#0284c7', icon: 'chat',
+    desc: 'Gửi tin nhắn HTML tới Bot hoặc nhóm Telegram.',
+    cats: ['popular', 'external'],
+    modules: [
+      { type: 'chat_notify', name: 'Gửi tin nhắn Telegram', kind: 'ACTION', desc: 'Gửi tin nhắn HTML tới Bot/Nhóm Telegram.', config: { channel: 'telegram', severity: 'info', title: '{{trigger.title}}', message: '{{trigger.message}}', chatId: '' } },
+    ],
+  },
+  {
+    id: 'discord', name: 'Discord', color: '#5865f2', icon: 'chat',
+    desc: 'Gửi Embed có màu theo mức độ cảnh báo tới kênh Discord.',
+    cats: ['external'],
+    modules: [
+      { type: 'chat_notify', name: 'Gửi Discord Embed', kind: 'ACTION', desc: 'Gửi Embed có màu theo mức độ cảnh báo.', config: { channel: 'discord', severity: 'info', title: '{{trigger.title}}', message: '{{trigger.message}}' } },
     ],
   },
   {
@@ -264,6 +286,7 @@ const state = {
   wfPage: 1,
   wfPageSize: 15,
   editingConnId: null,
+  credDialogCallback: null,
   editingVarKey: null,
   limits: { maxActiveFlows: 20, maxStepsPerFlow: 0, maxRunsPerDay: 1000, logRetentionDays: 7, maxDatastoreKeys: 500, maxVariables: 100 },
   metrics: { activeFlows: 0, totalFlows: 0, runsToday: 0, connections: 0, variablesCount: 0, totalRuns7d: 0, failedRuns7d: 0, failureRate: 0, avgDurationMs: 0 },
@@ -350,7 +373,13 @@ function svgEl(tag, attrs = {}) {
   return node;
 }
 
-function appOfType(type) {
+function appOfType(type, node = null) {
+  if (type === 'chat_notify') {
+    const ch = String(node?.config?.channel || '').toLowerCase();
+    const matched = APP_CATALOG.find(a => a.id === ch);
+    if (matched) return matched;
+    return APP_CATALOG.find(a => a.id === 'teams') || { id: 'teams', name: 'Microsoft Teams', color: '#4f46e5', icon: 'chat' };
+  }
   return NODE_TYPE_APP_MAP[type] || { id: 'http', name: type, color: '#475569', icon: 'bolt' };
 }
 
@@ -635,9 +664,16 @@ function renderOverviewKpis() {
 
 function renderAppStrip(nodes) {
   const strip = el('div', 'scenario-app-strip');
-  const seenTypes = [...new Set((nodes || []).map(n => n.type))].slice(0, 7);
-  seenTypes.forEach(type => {
-    const app = appOfType(type);
+  const seenKeys = new Set();
+  const list = [];
+  for (const n of nodes || []) {
+    const app = appOfType(n.type, n);
+    if (seenKeys.has(app.id)) continue;
+    seenKeys.add(app.id);
+    list.push(app);
+    if (list.length >= 7) break;
+  }
+  list.forEach(app => {
     const dot = el('span', 'mini-app-dot');
     dot.style.background = app.color;
     dot.title = app.name;
@@ -777,13 +813,14 @@ function credVisual(kind) {
   return { color: '#0369a1', icon: 'globe', label: 'HTTP / REST' };
 }
 
-function openCredDialog(conn = null) {
+function openCredDialog(conn = null, opts = {}) {
   state.editingConnId = conn?.id || null;
+  state.credDialogCallback = typeof opts.onCreated === 'function' ? opts.onCreated : null;
   const dialog = document.getElementById('cred-dialog');
   document.getElementById('cred-dialog-title').textContent = conn ? `Chỉnh sửa kết nối: ${conn.name}` : 'Thêm kết nối mới';
   document.getElementById('cred-name-input').value = conn?.name || '';
   const kindSel = document.getElementById('cred-kind-select');
-  kindSel.value = conn?.kind || 'teams';
+  kindSel.value = conn?.kind || opts.defaultKind || 'teams';
   kindSel.disabled = Boolean(conn);
 
   document.getElementById('cred-field-url').value = conn?.meta?.host ? `https://${conn.meta.host}` : '';
@@ -1168,10 +1205,12 @@ function renderEdgesOnly() {
 
     const mx = (x1 + x2) / 2;
     const my = (y1 + y2) / 2;
+    const group = el('div', `edge-pill-group${isSel ? ' is-selected' : ''}`);
+    group.style.left = `${mx}px`;
+    group.style.top = `${my}px`;
+
     const pill = el('button', `edge-pill${isSel ? ' is-selected' : ''}${edge.filter?.field ? ' has-filter' : ''}${edge.isFallback ? ' is-fallback' : ''}${edge.isErrorRoute ? ' is-error' : ''}`);
     pill.type = 'button';
-    pill.style.left = `${mx}px`;
-    pill.style.top = `${my}px`;
     if (edge.isErrorRoute) pill.textContent = '⚠ Khi lỗi';
     else if (edge.isFallback) pill.textContent = '↪ Fallback';
     else if (edge.filter?.field) pill.textContent = `⧩ ${edge.label || edge.filter.field}`;
@@ -1184,8 +1223,71 @@ function renderEdgesOnly() {
       renderEdgesOnly();
       renderInspectorDrawer();
     });
-    pillsWrap.append(pill);
+    group.append(pill);
+
+    if (state.me?.canEdit) {
+      const delEdgeBtn = el('button', 'edge-del-btn');
+      delEdgeBtn.type = 'button';
+      delEdgeBtn.title = 'Xóa dây nối';
+      delEdgeBtn.setAttribute('aria-label', 'Xóa dây nối');
+      delEdgeBtn.append(makeIcon('close', 11));
+      delEdgeBtn.addEventListener('click', ev => {
+        ev.stopPropagation();
+        g.edges = g.edges.filter(e => e.id !== edge.id);
+        if (state.selection?.kind === 'edge' && state.selection.id === edge.id) state.selection = null;
+        setDirty(true);
+        renderEdgesOnly();
+        renderInspectorDrawer();
+        toast('Đã xóa dây nối.');
+      });
+      group.append(delEdgeBtn);
+    }
+    pillsWrap.append(group);
   });
+}
+
+function duplicateNode(nodeId) {
+  if (!state.draftFlow || !state.me?.canEdit) return;
+  const g = ensureGraph(state.draftFlow);
+  const orig = g.nodes.find(n => n.id === nodeId);
+  if (!orig) return;
+  const copy = structuredClone(orig);
+  copy.id = nextNodeId(g);
+  copy.name = `${orig.name || 'Module'} (bản sao)`;
+  copy.ui = {
+    x: Math.min(2420, (orig.ui?.x || 200) + 36),
+    y: Math.min(1340, (orig.ui?.y || 200) + 36),
+  };
+  g.nodes.push(copy);
+  state.selection = { kind: 'node', id: copy.id };
+  setDirty(true);
+  renderEditorTopBars();
+  renderEditorCanvas();
+  renderInspectorDrawer();
+  toast('Đã nhân bản module.');
+}
+
+async function deleteNodeWithConfirm(nodeId) {
+  if (!state.draftFlow || !state.me?.canEdit) return;
+  const g = ensureGraph(state.draftFlow);
+  const node = g.nodes.find(n => n.id === nodeId);
+  if (!node) return;
+  const ok = await showConfirmDialog({
+    title: 'Xóa module?',
+    message: `Xóa module "${node.name || node.id}" cùng các dây nối liên quan?`,
+    confirmLabel: 'Xóa module',
+    cancelLabel: 'Hủy',
+    danger: true,
+  });
+  if (!ok) return;
+  g.nodes = g.nodes.filter(n => n.id !== node.id);
+  g.edges = g.edges.filter(e => e.source !== node.id && e.target !== node.id);
+  if (state.selection?.kind === 'node' && state.selection.id === node.id) state.selection = null;
+  setDirty(true);
+  renderEditorTopBars();
+  renderEditorCanvas();
+  renderInspectorDrawer();
+  toast('Đã xóa module.');
 }
 
 function makeModuleBubble({ id, name, sub, color, iconName, pos, isTrigger = false }) {
@@ -1193,6 +1295,45 @@ function makeModuleBubble({ id, name, sub, color, iconName, pos, isTrigger = fal
   const wrap = el('div', `node-wrap${isSel ? ' is-selected' : ''}`);
   wrap.style.left = `${pos.x}px`;
   wrap.style.top = `${pos.y}px`;
+
+  if (!isTrigger) {
+    const bar = el('div', 'node-hover-bar');
+    bar.addEventListener('pointerdown', ev => ev.stopPropagation());
+
+    const cfgBtn = el('button', 'node-bar-btn');
+    cfgBtn.type = 'button';
+    cfgBtn.title = 'Cấu hình module';
+    cfgBtn.append(makeIcon('settings', 13));
+    cfgBtn.addEventListener('click', ev => {
+      ev.stopPropagation();
+      state.selection = { kind: 'node', id };
+      renderEditorCanvas();
+      renderInspectorDrawer();
+    });
+    bar.append(cfgBtn);
+
+    if (state.me?.canEdit) {
+      const dupBtn = el('button', 'node-bar-btn');
+      dupBtn.type = 'button';
+      dupBtn.title = 'Nhân bản module';
+      dupBtn.append(makeIcon('copy', 13));
+      dupBtn.addEventListener('click', ev => {
+        ev.stopPropagation();
+        duplicateNode(id);
+      });
+
+      const delBtn = el('button', 'node-bar-btn danger');
+      delBtn.type = 'button';
+      delBtn.title = 'Xóa module';
+      delBtn.append(makeIcon('trash', 13));
+      delBtn.addEventListener('click', ev => {
+        ev.stopPropagation();
+        deleteNodeWithConfirm(id);
+      });
+      bar.append(dupBtn, delBtn);
+    }
+    wrap.append(bar);
+  }
 
   const bubble = el('div', 'node-bubble');
   bubble.style.background = color;
@@ -1297,7 +1438,7 @@ function renderEditorCanvas() {
       isTrigger: true,
     }),
     ...g.nodes.map(n => {
-      const app = appOfType(n.type);
+      const app = appOfType(n.type, n);
       const runRes = getNodeRunResult(n.id);
       return makeModuleBubble({
         id: n.id,
@@ -1861,7 +2002,7 @@ function buildInputTreePane(graph, targetId, targetKind) {
   // 2. Upstream nodes strictly connected BEFORE the selected node/edge
   const up = getUpstreamInfo(graph, targetId, targetKind);
   up.nodes.forEach(n => {
-    const app = appOfType(n.type);
+    const app = appOfType(n.type, n);
     const runRes = getNodeRunResult(n.id);
     const hasLive = Boolean(runRes && runRes.data && typeof runRes.data === 'object');
     const sourceObj = hasLive ? runRes.data : inferNodeOutputSchema(n);
@@ -2089,6 +2230,43 @@ function buildOutputViewer(runRes) {
   return box;
 }
 
+function buildConnectionPicker({ label, kind, filterFn, placeholder, value, canEdit, onChange, showKind = false }) {
+  const wrap = el('label', '', label);
+  const row = el('div', 'cred-picker-row');
+  const sel = el('select');
+  sel.disabled = !canEdit;
+  sel.append(new Option(placeholder, '', false, !value));
+  state.connections.filter(filterFn).forEach(c => {
+    const suffix = showKind ? ` (${c.kind})` : '';
+    sel.append(new Option(`${c.name}${suffix}`, c.id, false, c.id === value));
+  });
+  sel.addEventListener('change', () => {
+    onChange(sel.value || '');
+    setDirty(true);
+  });
+  row.append(sel);
+  if (canEdit) {
+    const addBtn = el('button', 'btn-ghost btn-sm cred-quick-add');
+    addBtn.type = 'button';
+    addBtn.title = 'Thêm kết nối mới';
+    addBtn.setAttribute('aria-label', 'Thêm kết nối mới');
+    addBtn.append(makeIcon('plus', 14));
+    addBtn.addEventListener('click', () => {
+      openCredDialog(null, {
+        defaultKind: kind || 'http',
+        onCreated: newConn => {
+          onChange(newConn.id);
+          setDirty(true);
+          renderInspectorDrawer();
+        },
+      });
+    });
+    row.append(addBtn);
+  }
+  wrap.append(row);
+  return wrap;
+}
+
 function renderInspectorDrawer() {
   const drawer = document.getElementById('inspector-drawer');
   const body = document.getElementById('inspector-body');
@@ -2274,7 +2452,7 @@ function renderInspectorDrawer() {
   // Node inspector (all 24 node types)
   const node = g.nodes.find(n => n.id === state.selection.id);
   if (!node) { state.selection = null; renderInspectorDrawer(); return; }
-  const app = appOfType(node.type);
+  const app = appOfType(node.type, node);
   const cfg = node.config || (node.config = {});
   dot.style.background = app.color;
   dot.replaceChildren(makeIcon(app.icon, 16));
@@ -2349,24 +2527,38 @@ function renderInspectorDrawer() {
       stack.append(mkField('Lọc trạng thái', cfg.status, v => { cfg.status = v; }), mkField('Giới hạn dòng', cfg.limit ?? 20, v => { cfg.limit = Number(v || 20); }, { type: 'number' }));
     }
   } else if (node.type === 'chat_notify') {
-    const connSel = el('select'); connSel.disabled = !canEdit;
-    connSel.append(new Option('— Không dùng kết nối đã lưu —', '', false, !cfg.connectionId));
-    state.connections.filter(c => ['teams', 'slack', 'discord', 'telegram', 'http'].includes(c.kind)).forEach(c => connSel.append(new Option(`${c.name} (${c.kind})`, c.id, false, c.id === cfg.connectionId)));
-    connSel.addEventListener('change', () => { cfg.connectionId = connSel.value || ''; setDirty(true); });
-    const cl = el('label', '', 'Kết nối Chat'); cl.append(connSel);
-    const chSel = el('select'); chSel.disabled = !canEdit;
-    [['teams', 'Microsoft Teams Card'], ['slack', 'Slack Block Kit'], ['telegram', 'Telegram HTML'], ['discord', 'Discord Embed']].forEach(([v, l]) => chSel.append(new Option(l, v, false, v === (cfg.channel || 'teams'))));
-    chSel.addEventListener('change', () => { cfg.channel = chSel.value; setDirty(true); renderInspectorDrawer(); });
-    const chl = el('label', '', 'Định dạng kênh'); chl.append(chSel);
+    const ch = String(cfg.channel || 'teams').toLowerCase();
+    cfg.channel = ch;
+    const chLabels = { slack: 'Slack', teams: 'Microsoft Teams', telegram: 'Telegram', discord: 'Discord' };
+    const chLabel = chLabels[ch] || ch;
+    const connPicker = buildConnectionPicker({
+      label: `Kết nối ${chLabel}`,
+      kind: ch,
+      filterFn: c => c.kind === ch,
+      placeholder: `— Chọn kết nối ${chLabel} —`,
+      value: cfg.connectionId || '',
+      canEdit,
+      onChange: v => { cfg.connectionId = v; },
+    });
     const sevSel = el('select'); sevSel.disabled = !canEdit;
     [['info', 'Thông tin (Info)'], ['warn', 'Cảnh báo (Warn)'], ['critical', 'Khẩn cấp (Critical)']].forEach(([v, l]) => sevSel.append(new Option(l, v, false, v === (cfg.severity || 'info'))));
     sevSel.addEventListener('change', () => { cfg.severity = sevSel.value; setDirty(true); });
     const sl = el('label', '', 'Mức độ'); sl.append(sevSel);
-    stack.append(cl, chl, sl);
-    if ((cfg.channel || 'teams') === 'slack') {
-      stack.append(mkField('Kênh Slack (Channel ID / #kênh — trống = mặc định của kết nối)', cfg.slackChannel, v => { cfg.slackChannel = v; }));
+    stack.append(connPicker, sl);
+    if (ch === 'slack') {
+      stack.append(
+        mkField('Kênh Slack (Channel ID / #kênh — trống = mặc định của kết nối)', cfg.slackChannel, v => { cfg.slackChannel = v; }),
+        mkField('Webhook URL (chỉ nhập nếu không dùng kết nối đã lưu)', cfg.url, v => { cfg.url = v; }),
+      );
+    } else if (ch === 'telegram') {
+      stack.append(
+        mkField('Telegram Chat ID (trống = mặc định của kết nối)', cfg.chatId, v => { cfg.chatId = v; }),
+        mkField('Bot API URL (nếu chưa chọn kết nối)', cfg.url, v => { cfg.url = v; }),
+      );
+    } else {
+      stack.append(mkField('Webhook URL (nếu chưa chọn kết nối)', cfg.url, v => { cfg.url = v; }));
     }
-    stack.append(mkField('Webhook URL (bỏ trống nếu dùng Slack Bot Token / kết nối đã lưu)', cfg.url, v => { cfg.url = v; }), mkField('Tiêu đề', cfg.title, v => { cfg.title = v; }), mkField('Nội dung', cfg.message, v => { cfg.message = v; }, { textarea: true }), mkField('Link URL (tùy chọn)', cfg.linkUrl, v => { cfg.linkUrl = v; }));
+    stack.append(mkField('Tiêu đề', cfg.title, v => { cfg.title = v; }), mkField('Nội dung', cfg.message, v => { cfg.message = v; }, { textarea: true }), mkField('Link URL (tùy chọn)', cfg.linkUrl, v => { cfg.linkUrl = v; }));
   } else if (node.type === 'webhook_response') {
     stack.append(
       mkField('HTTP Status Code', cfg.statusCode ?? 200, v => { cfg.statusCode = Number(v || 200); }, { type: 'number' }),
@@ -2411,14 +2603,32 @@ function renderInspectorDrawer() {
     opSel.addEventListener('change', () => { cfg.operation = opSel.value; setDirty(true); renderInspectorDrawer(); });
     const ol = el('label', '', 'Phép toán'); ol.append(opSel);
     stack.append(ol, mkField('Đầu vào', cfg.input, v => { cfg.input = v; }));
-    if (cfg.operation === 'hmac_sha256' || cfg.operation === 'hmac_verify') stack.append(mkField('Secret Key', cfg.secret, v => { cfg.secret = v; }));
+    if (cfg.operation === 'hmac_sha256' || cfg.operation === 'hmac_verify') {
+      stack.append(
+        buildConnectionPicker({
+          label: 'Kết nối chứa Secret (tùy chọn, dùng Signing Secret Slack)',
+          kind: 'slack',
+          filterFn: () => true,
+          showKind: true,
+          placeholder: '— Không dùng kết nối —',
+          value: cfg.connectionId || '',
+          canEdit,
+          onChange: v => { cfg.connectionId = v; },
+        }),
+        mkField('Secret Key', cfg.secret, v => { cfg.secret = v; }),
+      );
+    }
     if (cfg.operation === 'hmac_verify') stack.append(mkField('Chữ ký nhận được', cfg.signature, v => { cfg.signature = v; }));
   } else if (node.type === 'google_sheets') {
-    const connSel = el('select'); connSel.disabled = !canEdit;
-    connSel.append(new Option('— Chọn kết nối Google Sheets —', '', false, !cfg.connectionId));
-    state.connections.filter(c => c.kind === 'google_sheets').forEach(c => connSel.append(new Option(c.name, c.id, false, c.id === cfg.connectionId)));
-    connSel.addEventListener('change', () => { cfg.connectionId = connSel.value || ''; setDirty(true); });
-    const cl = el('label', '', 'Kết nối Service Account'); cl.append(connSel);
+    const cl = buildConnectionPicker({
+      label: 'Kết nối Service Account',
+      kind: 'google_sheets',
+      filterFn: c => c.kind === 'google_sheets',
+      placeholder: '— Chọn kết nối Google Sheets —',
+      value: cfg.connectionId || '',
+      canEdit,
+      onChange: v => { cfg.connectionId = v; },
+    });
     const opSel = el('select'); opSel.disabled = !canEdit;
     [['read_rows', 'Đọc các dòng'], ['append_row', 'Thêm dòng mới'], ['lookup_row', 'Tra cứu 1 dòng']].forEach(([v, l]) => opSel.append(new Option(l, v, false, v === (cfg.operation || 'append_row'))));
     opSel.addEventListener('change', () => { cfg.operation = opSel.value; setDirty(true); renderInspectorDrawer(); });
@@ -2438,21 +2648,31 @@ function renderInspectorDrawer() {
     stack.append(pl, tl);
     if (cfg.provider === 'gemini' || cfg.provider === 'openai') {
       const wantKind = cfg.provider === 'gemini' ? 'ai_gemini' : 'ai_openai';
-      const connSel = el('select'); connSel.disabled = !canEdit;
-      connSel.append(new Option('— Chọn kết nối API Key —', '', false, !cfg.connectionId));
-      state.connections.filter(c => c.kind === wantKind).forEach(c => connSel.append(new Option(c.name, c.id, false, c.id === cfg.connectionId)));
-      connSel.addEventListener('change', () => { cfg.connectionId = connSel.value || ''; setDirty(true); });
-      const cl = el('label', '', 'Kết nối API Key'); cl.append(connSel); stack.append(cl);
+      const cl = buildConnectionPicker({
+        label: 'Kết nối API Key',
+        kind: wantKind,
+        filterFn: c => c.kind === wantKind,
+        placeholder: '— Chọn kết nối API Key —',
+        value: cfg.connectionId || '',
+        canEdit,
+        onChange: v => { cfg.connectionId = v; },
+      });
+      stack.append(cl);
     }
     stack.append(mkField('Model (tùy chọn)', cfg.model, v => { cfg.model = v; }), mkField('Nội dung đầu vào', cfg.input, v => { cfg.input = v; }, { textarea: true }));
     if (cfg.task === 'extract_json') stack.append(mkField('Mô tả trường JSON', cfg.schemaHint, v => { cfg.schemaHint = v; }));
     if (cfg.task === 'custom') stack.append(mkField('System Prompt', cfg.systemPrompt, v => { cfg.systemPrompt = v; }, { textarea: true }));
   } else if (node.type === 'http_request') {
-    const connSel = el('select'); connSel.disabled = !canEdit;
-    connSel.append(new Option('— Không dùng kết nối đã lưu —', '', false, !cfg.connectionId));
-    state.connections.forEach(c => connSel.append(new Option(`${c.name} (${c.kind})`, c.id, false, c.id === cfg.connectionId)));
-    connSel.addEventListener('change', () => { cfg.connectionId = connSel.value || ''; setDirty(true); });
-    const cl = el('label', '', 'Kết nối đã lưu'); cl.append(connSel);
+    const cl = buildConnectionPicker({
+      label: 'Kết nối đã lưu',
+      kind: 'http',
+      filterFn: () => true,
+      showKind: true,
+      placeholder: '— Không dùng kết nối đã lưu —',
+      value: cfg.connectionId || '',
+      canEdit,
+      onChange: v => { cfg.connectionId = v; },
+    });
     stack.append(
       cl,
       mkField('URL HTTPS', cfg.url, v => { cfg.url = v; }),
@@ -2489,17 +2709,6 @@ function renderInspectorDrawer() {
       connRow.append(targetSel, connBtn);
       stack.append(connRow);
     }
-    const del = el('button', 'btn-danger btn-sm', 'Xóa module này'); del.type = 'button';
-    del.addEventListener('click', () => {
-      g.nodes = g.nodes.filter(n => n.id !== node.id);
-      g.edges = g.edges.filter(e => e.source !== node.id && e.target !== node.id);
-      state.selection = null;
-      setDirty(true);
-      renderEditorTopBars();
-      renderEditorCanvas();
-      renderInspectorDrawer();
-    });
-    stack.append(del);
   }
 
   const runRes = getNodeRunResult(node.id);
@@ -2708,7 +2917,7 @@ function bindEvents() {
     const hits = nodes.filter(n => !q || `${n.name} ${n.id} ${n.type}`.toLowerCase().includes(q.toLowerCase()));
     if (!hits.length) { host.replaceChildren(el('small', 'muted', 'Không có module nào khớp.')); return; }
     host.replaceChildren(...hits.map(n => {
-      const app = appOfType(n.type);
+      const app = appOfType(n.type, n);
       const b = el('button', 'find-item'); b.type = 'button';
       const dot = el('span', 'mini-app-dot'); dot.style.background = app.color; dot.append(makeIcon(app.icon, 13));
       b.append(dot, el('span', '', `${n.name} (${n.id})`));
@@ -2821,8 +3030,10 @@ function bindEvents() {
   const credDialog = document.getElementById('cred-dialog');
   document.getElementById('cred-kind-select').addEventListener('change', syncCredDialogFields);
   document.getElementById('cred-slack-auth-select').addEventListener('change', syncCredDialogFields);
-  document.getElementById('cred-dialog-close').addEventListener('click', () => credDialog.close());
-  document.getElementById('cred-cancel-btn').addEventListener('click', () => credDialog.close());
+  const closeCredDialog = () => { state.credDialogCallback = null; credDialog.close(); };
+  document.getElementById('cred-dialog-close').addEventListener('click', closeCredDialog);
+  document.getElementById('cred-cancel-btn').addEventListener('click', closeCredDialog);
+  credDialog.addEventListener('cancel', () => { state.credDialogCallback = null; });
   document.getElementById('cred-form').addEventListener('submit', async ev => {
     ev.preventDefault();
     const form = ev.currentTarget;
@@ -2844,6 +3055,7 @@ function bindEvents() {
       spreadsheetId: form.spreadsheetId.value,
     };
     try {
+      let createdConn = null;
       if (state.editingConnId) {
         await api(`/api/connections/${encodeURIComponent(state.editingConnId)}`, {
           method: 'PUT',
@@ -2851,11 +3063,15 @@ function bindEvents() {
         });
         toast('Đã cập nhật kết nối (giữ nguyên secret nếu để trống).');
       } else {
-        await api('/api/connections', { method: 'POST', body: JSON.stringify(payload) });
+        const res = await api('/api/connections', { method: 'POST', body: JSON.stringify(payload) });
+        createdConn = res?.connection || null;
         toast('Đã mã hóa và lưu kết nối mới.');
       }
+      const cb = state.credDialogCallback;
+      state.credDialogCallback = null;
       credDialog.close();
       await Promise.all([loadConnections(), loadOverview()]);
+      if (cb && createdConn?.id) cb(createdConn);
     } catch (err) { toast(err.message); }
   });
 

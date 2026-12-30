@@ -610,10 +610,15 @@ button, input, select, textarea { font-family: inherit; }
 .canvas-edge-path.is-fallback { stroke: #16a34a; stroke-dasharray: 8 5; }
 .canvas-edge-path.is-error { stroke: var(--err); stroke-dasharray: 5 5; }
 .canvas-edge-pills { position: absolute; inset: 0; pointer-events: none; }
-.edge-pill {
+.edge-pill-group {
   position: absolute;
   transform: translate(-50%, -50%);
   pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.edge-pill {
   border: 1.5px solid #cbd5e1;
   background: #fff;
   color: #475467;
@@ -632,6 +637,26 @@ button, input, select, textarea { font-family: inherit; }
 .edge-pill.has-filter { border-color: var(--brand); color: var(--brand-dark); background: #fff7ef; }
 .edge-pill.is-fallback { border-color: #86efac; color: var(--ok); background: #f0fdf4; }
 .edge-pill.is-error { border-color: #fca5a5; color: var(--err); background: #fef2f2; }
+.edge-del-btn {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1px solid #fecaca;
+  background: #fff;
+  color: var(--err);
+  display: grid;
+  place-items: center;
+  padding: 0;
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.1);
+  opacity: 0;
+  transition: opacity 0.12s ease, background 0.12s ease;
+}
+.edge-pill-group:hover .edge-del-btn,
+.edge-pill-group.is-selected .edge-del-btn,
+.edge-del-btn:focus-visible { opacity: 1; }
+.edge-del-btn:hover { background: #fef2f2; border-color: var(--err); }
+.edge-del-btn svg { width: 11px; height: 11px; }
 
 .canvas-nodes { position: absolute; inset: 0; }
 .node-wrap {
@@ -696,6 +721,65 @@ button, input, select, textarea { font-family: inherit; }
 }
 .node-add-btn:hover { background: var(--brand); transform: translateY(-50%) scale(1.1); }
 .node-add-btn svg { width: 13px; height: 13px; }
+
+/* n8n-style floating action bar above each node */
+.node-hover-bar {
+  position: absolute;
+  top: -36px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 3px;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.12);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+  z-index: 12;
+}
+.node-hover-bar::after {
+  content: '';
+  position: absolute;
+  left: -8px;
+  right: -8px;
+  top: 100%;
+  height: 12px;
+}
+.node-wrap:hover .node-hover-bar,
+.node-wrap.is-selected .node-hover-bar,
+.node-hover-bar:focus-within { opacity: 1; pointer-events: auto; }
+.node-bar-btn {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  background: transparent;
+  color: #475467;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  padding: 0;
+}
+.node-bar-btn:hover { background: #f1f5f9; color: var(--ink); }
+.node-bar-btn.danger:hover { background: #fef2f2; color: var(--err); }
+.node-bar-btn svg { width: 13px; height: 13px; }
+
+/* Inline connection picker with quick "+" add button */
+.cred-picker-row { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
+.cred-picker-row select { flex: 1; min-width: 0; margin-top: 0; }
+.cred-quick-add {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+}
+.cred-quick-add:hover { border-color: var(--brand); color: var(--brand-dark); background: var(--brand-soft); }
 
 .node-status-dot {
   position: absolute;
