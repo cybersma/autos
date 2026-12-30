@@ -33,6 +33,22 @@ export async function sha256Hex(input) {
   return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
+const BASE62_ALPHABET = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
+
+export function generateOpaqueId(length = 16) {
+  const target = Math.max(8, Math.min(64, Number(length) || 16));
+  const out = [];
+  const buf = new Uint8Array(Math.ceil(target * 1.5));
+  while (out.length < target) {
+    crypto.getRandomValues(buf);
+    for (let i = 0; i < buf.length && out.length < target; i += 1) {
+      // Unbiased rejection sampling: 248 = 62 * 4
+      if (buf[i] < 248) out.push(BASE62_ALPHABET[buf[i] % 62]);
+    }
+  }
+  return out.join('');
+}
+
 export function randomToken(bytesLength = 24) {
   const bytes = new Uint8Array(bytesLength);
   crypto.getRandomValues(bytes);

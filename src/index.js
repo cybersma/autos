@@ -9,7 +9,7 @@ import {
   upsertSsoUser,
   verifyPlatformSsoToken,
 } from './auth.js';
-import { clearSessionCookie, decryptJson, encryptJson, randomToken, safeEqual, sha256Hex } from './crypto.js';
+import { clearSessionCookie, decryptJson, encryptJson, generateOpaqueId, randomToken, safeEqual, sha256Hex } from './crypto.js';
 import { countRunsToday, datastoreOp, executeFlow, getLimits, isSafeExternalUrl, normalizeFlowGraph } from './engine.js';
 import {
   destroyWorkspaceData,
@@ -475,7 +475,7 @@ function pemToPkcs8Bytes(pem) {
       }
     }
     const nowSec = Math.floor(Date.now() / 1000);
-    const id = crypto.randomUUID();
+    const id = generateOpaqueId(16);
     const flowCode = await nextFlowCode(env.DB, auth.session.workspaceId, nowSec);
     const rawWebhookToken = randomToken(24);
     const webhookHash = await sha256Hex(rawWebhookToken);
@@ -822,7 +822,7 @@ function pemToPkcs8Bytes(pem) {
 
     const secret = env.AUTOS_ENCRYPTION_KEY || env.AUTOS_SESSION_SECRET;
     const enc = await encryptJson(secretPayload, secret);
-    const id = crypto.randomUUID();
+    const id = generateOpaqueId(16);
     const nowSec = Math.floor(Date.now() / 1000);
     await env.DB.prepare(`INSERT INTO autos_connections
       (workspace_id, id, name, kind, config_encrypted, config_iv, created_by, created_at, updated_at)

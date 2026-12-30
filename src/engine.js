@@ -2,7 +2,7 @@
 // Free Plan safe: zero Queues/Containers/eval, strict SSRF protection, loop depth guard,
 // cycle/execution cap, daily run limit, unlimited nodes per flow, and automatic 7-day log retention.
 
-import { decryptJson } from './crypto.js';
+import { decryptJson, generateOpaqueId } from './crypto.js';
 import {
   runAiNode,
   runChatNotify,
@@ -984,7 +984,7 @@ export async function executeFlow(env, workspaceId, flow, triggerPayload = {}, o
       : 'success';
 
   const durationMs = Math.max(1, Date.now() - startedAt);
-  const runId = crypto.randomUUID();
+  const runId = generateOpaqueId(16);
   const retentionCutoff = nowSec - limits.logRetentionDays * 86400;
 
   await env.DB.batch([

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { mapWorkspaceRole } from '../src/auth.js';
-import { buildSessionCookie, decryptJson, encryptJson, signSession } from '../src/crypto.js';
+import { buildSessionCookie, decryptJson, encryptJson, generateOpaqueId, signSession } from '../src/crypto.js';
 import { datastoreOp, executeFlow, isSafeExternalUrl, normalizeFlowGraph, renderTemplate } from '../src/engine.js';
 import { handleRequest } from '../src/index.js';
 import { destroyWorkspaceData, exportWorkspaceSnapshot, restoreWorkspaceSnapshot, setWorkspaceLifecycle } from '../src/lifecycle.js';
@@ -1331,4 +1331,37 @@ test('Make-style OR-of-AND edge filters (gte/lte/contains/exists/not_exists) and
   }, {});
   assert.equal(errDisabled.ok, false);
   assert.equal(errDisabled.stepsLog.some(s => s.nodeId === 'err'), false);
+});
+
+test('Opaque 16-char Base62 random IDs used for flows, connections, and runs', async () => {
+  const re = /^[0-9A-Za-z]{16}$/;
+  const samples = new Set();
+  for (let i = 0; i < 50; i += 1) {
+    const id = generateOpaqueId(16);
+    assert.match(id, re);
+    samples.add(id);
+  }
+  assert.equal(samples.size, 50);
+
+  const db = createMemoryD1();
+  const env = makeEnv(db);
+  await setWorkspaceLifecycle(db, 'ws_mkt', 'resume', 'mkt');
+  const cookie = await adminCookie(env);
+
+  const conn = await (await handleRequest(new Request('https://autos-mkt.cybersma.org/api/connections', {
+    method: 'POST',
+    headers: { cookie, 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'Opaque Conn', kind: 'slack', authType: 'bot_token', accessToken: 'xoxb-123' }),
+  }), env)).json();
+  assert.match(conn.connection.id, re);
+
+  const flow = await (await handleRequest(new Request('https://autos-mkt.cybersma.org/api/flows', {
+    method: 'POST',
+    headers: { cookie, 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'Opaque Flow', enabled: true, triggerType: 'manual', steps: [{ type: 'transform', name: 'OK', output: { ok: true } }] }),
+  }), env)).json();
+  assert.match(flow.flow.id, re);
+
+  const run = await executeFlow(env, 'ws_mkt', flow.flow, {});
+  assert.match(run.runId, re);
 });

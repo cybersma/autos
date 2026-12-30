@@ -525,7 +525,7 @@ const TAB_TITLES = {
 
 function flowUrlSlug(flow) {
   if (!flow?.id) return 'new';
-  return encodeURIComponent(flow.flowCode || flow.id);
+  return encodeURIComponent(flow.id);
 }
 
 function buildRoutePath({ view = state.activeView, tab = state.overviewTab, flow = state.draftFlow, historyOpen = state.historyOpen, runId = state.viewingRunId } = {}) {
@@ -547,9 +547,8 @@ function buildDocumentTitle({ view = state.activeView, tab = state.overviewTab, 
   if (view === 'templates') return `Thư viện mẫu — ${base}`;
   if (view === 'webhooks') return `Incoming Webhooks — ${base}`;
   if (view === 'editor') {
-    const code = flow?.flowCode ? `${flow.flowCode} · ` : '';
     const name = flow?.name || 'Quy trình mới';
-    return `${code}${name} — ${base}`;
+    return `${name} — ${base}`;
   }
   return `${TAB_TITLES[tab] || 'Tổng quan'} — ${base}`;
 }
@@ -1884,14 +1883,6 @@ function renderEditorTopBars() {
   const nameInp = document.getElementById('editor-name-input');
   nameInp.value = state.draftFlow.name || 'Quy trình mới';
   nameInp.disabled = !canEdit;
-
-  const codeBadge = document.getElementById('editor-code-badge');
-  if (state.draftFlow.flowCode) {
-    codeBadge.textContent = state.draftFlow.flowCode;
-    codeBadge.hidden = false;
-  } else {
-    codeBadge.hidden = true;
-  }
 
   const trigIcon = document.getElementById('editor-trigger-chip-icon');
   trigIcon.replaceChildren(makeIcon(state.draftFlow.triggerType === 'schedule' ? 'clock' : (state.draftFlow.triggerType === 'webhook' ? 'webhooks' : 'bolt'), 14));
