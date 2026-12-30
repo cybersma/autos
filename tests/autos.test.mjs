@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { mapWorkspaceRole } from '../src/auth.js';
+import { getSession, mapWorkspaceRole, verifyPlatformSsoToken } from '../src/auth.js';
 import { buildSessionCookie, decryptJson, encryptJson, generateOpaqueId, signSession } from '../src/crypto.js';
 import { datastoreOp, executeFlow, isSafeExternalUrl, normalizeFlowGraph, renderTemplate } from '../src/engine.js';
 import { handleRequest } from '../src/index.js';
@@ -1539,4 +1539,32 @@ test('Make.com-style multi-table Data Stores: CRUD, typed columns, batch save, w
   const restored = await restoreWorkspaceSnapshot(db, 'ws_mkt', snap.snapshot);
   assert.equal(restored.restoredCounts.autos_stores, 1);
   assert.equal(restored.restoredCounts.autos_store_records, 1);
+});
+
+test('BYOC_WORKSPACE_ID isolates sessions and SSO verification to the pinned workspace', async () => {
+  const secret = 'byoc-test-secret-key-0123456789abcdef';
+  const nowSec = Math.floor(Date.now() / 1000);
+  const env = {
+    AUTOS_SESSION_SECRET: secret,
+    BYOC_WORKSPACE_ID: 'ws_byoc_acme',
+    PLATFORM_SSO_VERIFY_URL: 'https://cybersma.org/api/internal/autos/sso/verify',
+    PORTAL_SERVICE_TOKEN: 'ws-scoped-service-token',
+    PLATFORM_SERVICE: {
+      async fetch() {
+        return new Response(JSON.stringify({
+          productCode: 'autos',
+          user: { userId: 'u_9', email: 'other@co.com', workspaceId: 'ws_other', workspaceSlug: 'other', workspaceRole: 'owner' },
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      },
+    },
+  };
+
+  const tokenOther = await signSession({ userId: 'u_9', email: 'other@co.com', workspaceId: 'ws_other', workspaceSlug: 'other', role: 'SUPER_ADMIN', exp: nowSec + 3600 }, secret);
+  const tokenMatch = await signSession({ userId: 'u_1', email: 'owner@acme.com', workspaceId: 'ws_byoc_acme', workspaceSlug: 'acme', role: 'SUPER_ADMIN', exp: nowSec + 3600 }, secret);
+
+  assert.equal(await getSession(new Request('https://autos.acme.com/api/flows', { headers: { cookie: buildSessionCookie(tokenOther) } }), env), null);
+  const validSession = await getSession(new Request('https://autos.acme.com/api/flows', { headers: { cookie: buildSessionCookie(tokenMatch) } }), env);
+  assert.equal(validSession.workspaceId, 'ws_byoc_acme');
+
+  await assert.rejects(() => verifyPlatformSsoToken('sso-raw', env), /BYOC/);
 });
