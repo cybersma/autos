@@ -964,11 +964,12 @@ function renderEditorTopBars() {
 
   const sw = document.getElementById('editor-active-switch');
   sw.checked = Boolean(state.draftFlow.enabled);
-  sw.disabled = !canEdit || !state.draftFlow.id;
+  sw.disabled = !canEdit;
   document.getElementById('editor-active-label').textContent = state.draftFlow.enabled ? 'Bật' : 'Tắt';
 
+  const hasModules = ensureGraph(state.draftFlow).nodes.length > 0;
   document.getElementById('editor-delete-btn').disabled = !canEdit || !state.draftFlow.id;
-  document.getElementById('editor-run-btn').disabled = !canEdit || !state.draftFlow.id;
+  document.getElementById('editor-run-btn').disabled = !canEdit || !hasModules;
   document.getElementById('editor-save-btn').disabled = !canEdit;
   document.getElementById('dock-add-btn').disabled = !canEdit;
 }
@@ -1076,6 +1077,7 @@ function addModulePresetToGraph(app, mod) {
   closeAppPicker();
   setDirty(true);
   state.selection = { kind: 'node', id: node.id };
+  renderEditorTopBars();
   renderEditorCanvas();
   renderInspectorDrawer();
   toast(`Đã thêm ${app.name} → ${mod.name}`);
@@ -1595,6 +1597,7 @@ function renderInspectorDrawer() {
       g.edges = g.edges.filter(e => e.source !== node.id && e.target !== node.id);
       state.selection = null;
       setDirty(true);
+      renderEditorTopBars();
       renderEditorCanvas();
       renderInspectorDrawer();
     });
@@ -1611,7 +1614,7 @@ function renderInspectorDrawer() {
 }
 
 async function saveCurrentFlow() {
-  if (!state.draftFlow || !state.me?.canEdit) return;
+  if (!state.draftFlow || !state.me?.canEdit) return false;
   const g = ensureGraph(state.draftFlow);
   try {
     if (state.draftFlow.id) {
@@ -1636,7 +1639,7 @@ async function saveCurrentFlow() {
           triggerType: state.draftFlow.triggerType || 'webhook',
           triggerConfig: state.draftFlow.triggerConfig || {},
           graph: g,
-          enabled: true,
+          enabled: state.draftFlow.enabled !== false,
         }),
       });
       state.selectedFlowId = res.flow.id;
@@ -1649,8 +1652,10 @@ async function saveCurrentFlow() {
     renderEditorTopBars();
     renderEditorCanvas();
     if (state.selection) renderInspectorDrawer();
+    return true;
   } catch (err) {
     toast(err.message);
+    return false;
   }
 }
 
@@ -1718,7 +1723,13 @@ function bindEvents() {
     renderInspectorDrawer();
   });
   document.getElementById('editor-active-switch').addEventListener('change', async ev => {
-    if (!state.draftFlow?.id) return;
+    if (!state.draftFlow) return;
+    if (!state.draftFlow.id) {
+      state.draftFlow.enabled = ev.target.checked;
+      document.getElementById('editor-active-label').textContent = ev.target.checked ? 'Bật' : 'Tắt';
+      setDirty(true);
+      return;
+    }
     try {
       const res = await api(`/api/flows/${encodeURIComponent(state.draftFlow.id)}/toggle`, {
         method: 'POST',
@@ -1787,21 +1798,38 @@ function bindEvents() {
   // Bottom dock
   document.getElementById('editor-save-btn').addEventListener('click', saveCurrentFlow);
   document.getElementById('editor-run-btn').addEventListener('click', async () => {
-    if (!state.draftFlow?.id) { toast('Hãy bấm Lưu trước khi chạy thử.'); return; }
+    if (!state.draftFlow || !state.me?.canEdit) return;
+    if (ensureGraph(state.draftFlow).nodes.length === 0) {
+      toast('Hãy thêm ít nhất 1 module trước khi chạy thử.');
+      return;
+    }
     let payload = {};
     try { payload = JSON.parse(state.testPayloadText || '{}'); } catch { toast('Test Payload không phải JSON hợp lệ.'); return; }
+    const runBtn = document.getElementById('editor-run-btn');
+    runBtn.disabled = true;
     try {
-      await saveCurrentFlow();
+      if (!state.draftFlow.id || state.dirty) {
+        const saved = await saveCurrentFlow();
+        if (!saved || !state.draftFlow?.id) return;
+      }
       const res = await api(`/api/flows/${encodeURIComponent(state.draftFlow.id)}/test`, {
         method: 'POST',
         body: JSON.stringify({ payload }),
       });
       state.lastTestResult = res;
       toast(res.ok ? `Chạy thử: ${res.status} (${res.durationMs} ms)` : `Chạy thử lỗi: ${res.errorMessage}`);
+      const logs = Array.isArray(res.stepsLog) ? res.stepsLog : [];
+      const focusStep = logs.find(s => s.status === 'failed') || logs[logs.length - 1];
+      if (focusStep?.nodeId) state.selection = { kind: 'node', id: focusStep.nodeId };
       await Promise.all([loadOverview(), loadFlows()]);
+      renderEditorTopBars();
       renderEditorCanvas();
-      if (state.selection) renderInspectorDrawer();
-    } catch (err) { toast(err.message); }
+      renderInspectorDrawer();
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      renderEditorTopBars();
+    }
   });
   document.getElementById('zoom-in-btn').addEventListener('click', () => { state.zoom = Math.min(1.5, +(state.zoom + 0.1).toFixed(1)); renderEditorCanvas(); });
   document.getElementById('zoom-out-btn').addEventListener('click', () => { state.zoom = Math.max(0.5, +(state.zoom - 0.1).toFixed(1)); renderEditorCanvas(); });
