@@ -1106,7 +1106,7 @@ function renderDatastoreView() {
   const host = document.getElementById('ds-list');
   if (!state.datastore.length) {
     const empty = el('div', 'panel-card');
-    empty.append(el('p', 'muted', 'Kho biến đang trống.'));
+    empty.append(el('p', 'muted', 'Bảng dữ liệu đang trống.'));
     host.replaceChildren(empty);
     return;
   }
@@ -1124,7 +1124,7 @@ function renderDatastoreView() {
       del.addEventListener('click', async () => {
         const ok = await showConfirmDialog({
           title: 'Xóa khóa Data Store?',
-          message: `Khóa "${item.key}" sẽ bị xóa vĩnh viễn khỏi Kho biến.`,
+          message: `Khóa "${item.key}" sẽ bị xóa vĩnh viễn khỏi Bảng dữ liệu.`,
           confirmLabel: 'Xóa khóa',
           cancelLabel: 'Hủy',
           danger: true,
