@@ -1,20 +1,278 @@
+// CyberSMA Autos v0.4 — 99% Make.com Studio UI & App Categorization, 1% CyberSMA Orange (#f38020).
+// Strictly XSS-safe: zero innerHTML — all DOM & SVG icons are built with createElement / createElementNS / textContent.
+
 const SVG_NS = 'http://www.w3.org/2000/svg';
-const BUBBLE_W = 92;
-const BUBBLE_CENTER_X = 46;
-const BUBBLE_CENTER_Y = 33;
+const BUBBLE_CENTER_X = 56;
+const BUBBLE_CENTER_Y = 37;
+const STAR_STORAGE_KEY = 'cybersma_autos_starred_apps_v1';
+
+// Minimalist Lucide-style vector paths (24x24 viewBox)
+const ICON_PATHS = {
+  scenarios: ['M5 7h4', 'M15 17h4', 'M9 7c4 0 2 10 6 10', 'M3 7a2 2 0 1 0 4 0a2 2 0 1 0 -4 0', 'M17 17a2 2 0 1 0 4 0a2 2 0 1 0 -4 0'],
+  templates: ['M4 4h7v7H4z', 'M13 4h7v7h-7z', 'M4 13h7v7H4z', 'M13 13h7v7h-7z'],
+  connections: ['M12 22v-5', 'M9 8V2', 'M15 8V2', 'M18 8v5a6 6 0 0 1-12 0V8z'],
+  webhooks: ['M12 3a3 3 0 1 0 2.8 4', 'M6 15a3 3 0 1 0 2.5 4.6', 'M18 15a3 3 0 1 0 -1.5 5.6', 'M12 6v6l-4 3', 'M12 12l4 3'],
+  datastore: ['M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3z', 'M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6', 'M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3'],
+  runs: ['M12 8v4l3 2', 'M3 12a9 9 0 1 0 3-6.7L3 8', 'M3 3v5h5'],
+  overview: ['M3 13h8V3H3z', 'M13 21h8v-6h-8z', 'M13 11h8V3h-8z', 'M3 21h8v-6H3z'],
+  logout: ['M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4', 'M16 17l5-5-5-5', 'M21 12H9'],
+  back: ['M19 12H5', 'M12 19l-7-7 7-7'],
+  settings: ['M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z', 'M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3H9a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8V9a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1z'],
+  search: ['M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z', 'M21 21l-4.3-4.3'],
+  trash: ['M3 6h18', 'M8 6V4h8v2', 'M19 6l-1 14H6L5 6'],
+  play: ['M6 4l14 8-14 8V4z'],
+  save: ['M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z', 'M17 21v-8H7v8', 'M7 3v5h8'],
+  plus: ['M12 5v14', 'M5 12h14'],
+  minus: ['M5 12h14'],
+  close: ['M18 6L6 18', 'M6 6l12 12'],
+  braces: ['M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5a2 2 0 0 0 2 2h1', 'M16 3h1a2 2 0 0 1 2 2v5a2 2 0 0 0 2 2 2 2 0 0 0-2 2v5a2 2 0 0 1-2 2h-1'],
+  grid: ['M5 5h2v2H5z', 'M11 5h2v2h-2z', 'M17 5h2v2h-2z', 'M5 11h2v2H5z', 'M11 11h2v2h-2z', 'M17 11h2v2h-2z', 'M5 17h2v2H5z', 'M11 17h2v2h-2z', 'M17 17h2v2h-2z'],
+  clock: ['M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z', 'M12 6v6l4 2'],
+  bolt: ['M13 2L3 14h8l-1 8 10-12h-8l1-8z'],
+  star: ['M12 2l3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21 7 14.2 2 9.3l6.9-1z'],
+  sparkles: ['M12 3l1.8 4.8L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.7z', 'M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z'],
+  router: ['M4 12h6', 'M10 12l6-6h4', 'M10 12l6 6h4', 'M18 4l2 2-2 2', 'M18 16l2 2-2 2'],
+  sheets: ['M4 3h16v18H4z', 'M4 9h16', 'M4 15h16', 'M10 3v18'],
+  laptop: ['M4 6h16v10H4z', 'M2 19h20'],
+  headset: ['M4 13a8 8 0 0 1 16 0', 'M4 13v4a2 2 0 0 0 2 2h1v-6H4z', 'M20 13v4a2 2 0 0 1-2 2h-1v-6h3z'],
+  book: ['M4 19.5A2.5 2.5 0 0 1 6.5 17H20', 'M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z'],
+  mail: ['M4 4h16v16H4z', 'M4 6l8 7 8-7'],
+  chat: ['M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z'],
+  wrench: ['M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z'],
+  globe: ['M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z', 'M2 12h20', 'M12 2a15 15 0 0 1 0 20', 'M12 2a15 15 0 0 0 0 20'],
+  text: ['M4 6h16', 'M4 12h10', 'M4 18h14'],
+  rss: ['M4 11a9 9 0 0 1 9 9', 'M4 4a16 16 0 0 1 16 16', 'M5 19a1 1 0 1 0 0-2 1 1 0 0 0 0 2z'],
+  shield: ['M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z'],
+  building: ['M4 21V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v16', 'M9 21v-4h6v4', 'M8 7h2', 'M14 7h2', 'M8 11h2', 'M14 11h2'],
+  filter: ['M3 4h18l-7 8v6l-4 2v-8L3 4z'],
+};
+
+function makeIcon(name, size = 18) {
+  const paths = ICON_PATHS[name] || ICON_PATHS.bolt;
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  paths.forEach(d => {
+    const p = document.createElementNS(SVG_NS, 'path');
+    p.setAttribute('d', d);
+    svg.append(p);
+  });
+  return svg;
+}
+
+// Make.com-style 15 Categorized Apps -> 46 presets mapping onto the 24 engine node types
+const PICKER_CATEGORIES = [
+  { id: 'starred', label: 'Đã ghim', icon: 'star' },
+  { id: 'all', label: 'Tất cả ứng dụng', icon: 'templates' },
+  { id: 'ai', label: 'AI của CyberSMA', icon: 'sparkles' },
+  { id: 'popular', label: 'Phổ biến nhất', icon: 'bolt' },
+  { id: 'cybersma', label: 'Hệ sinh thái CyberSMA', icon: 'building' },
+  { id: 'builtin', label: 'Công cụ tích hợp', icon: 'wrench' },
+  { id: 'external', label: 'Ứng dụng & Web', icon: 'globe' },
+];
+
+const APP_CATALOG = [
+  {
+    id: 'flow_control', name: 'Flow Control', color: '#16a34a', icon: 'router',
+    desc: 'Router rẽ nhánh, Iterator tách mảng, Aggregator gom & Bộ lọc.',
+    cats: ['popular', 'builtin'],
+    modules: [
+      { type: 'router', name: 'Router (Rẽ nhánh)', kind: 'FLOW', desc: 'Chia luồng thành nhiều nhánh kèm Filter & Fallback.', config: {} },
+      { type: 'iterator', name: 'Iterator (Tách mảng)', kind: 'FLOW', desc: 'Lặp qua từng phần tử trong mảng dữ liệu (tối đa 50).', config: { arrayField: 'trigger.items', separator: ',' } },
+      { type: 'aggregator', name: 'Aggregator (Gom)', kind: 'FLOW', desc: 'Gom kết quả từ Iterator thành 1 chuỗi tổng hợp.', config: { itemTemplate: '• {{item}}', separator: '\n' } },
+      { type: 'filter', name: 'Bộ lọc (Filter)', kind: 'FLOW', desc: 'Dừng nhánh ngay nếu không thỏa điều kiện.', config: { field: 'trigger.severity', operator: 'equals', value: 'high' } },
+    ],
+  },
+  {
+    id: 'google_sheets', name: 'Google Sheets', color: '#0f9d58', icon: 'sheets',
+    desc: 'Thêm dòng, đọc và tra cứu bảng tính qua Service Account.',
+    cats: ['popular', 'external'],
+    modules: [
+      { type: 'google_sheets', name: 'Thêm dòng mới (Append Row)', kind: 'ACTION', desc: 'Ghi thêm 1 dòng vào cuối bảng tính.', config: { operation: 'append_row', connectionId: '', spreadsheetId: '', range: 'Sheet1!A:D', values: ['{{trigger.title}}', '{{trigger.message}}'] } },
+      { type: 'google_sheets', name: 'Đọc các dòng (Read Rows)', kind: 'SEARCH', desc: 'Đọc tối đa 100 dòng từ vùng chọn.', config: { operation: 'read_rows', connectionId: '', spreadsheetId: '', range: 'Sheet1!A:D' } },
+      { type: 'google_sheets', name: 'Tra cứu 1 dòng (Lookup Row)', kind: 'SEARCH', desc: 'Tìm dòng đầu tiên khớp giá trị cột.', config: { operation: 'lookup_row', connectionId: '', spreadsheetId: '', range: 'Sheet1!A:D', matchColumn: '', matchValue: '{{trigger.email}}' } },
+    ],
+  },
+  {
+    id: 'it_asset', name: 'CyberSMA IT Asset', color: '#0d9488', icon: 'laptop',
+    desc: 'Tra cứu hồ sơ nhân viên, thiết bị & tạo Ticket IT Asset.',
+    cats: ['popular', 'cybersma'],
+    modules: [
+      { type: 'it_asset_lookup', name: 'Tra cứu nhân viên & thiết bị', kind: 'SEARCH', desc: 'Lấy phòng ban, trạng thái ACTIVE, laptop & license.', config: { query: '{{trigger.requesterEmail}}' } },
+      { type: 'it_asset_ticket', name: 'Tạo Ticket IT Asset', kind: 'ACTION', desc: 'Tạo ticket kèm checklist trên hệ thống IT Asset.', config: { title: '[Autos] {{trigger.title}}', description: '{{trigger.message}}', template: 'STANDARD', category: 'OTHER', priority: 'MEDIUM', fullName: '{{trigger.fullName}}', email: '{{trigger.email}}' } },
+    ],
+  },
+  {
+    id: 'desk', name: 'CyberSMA Desk', color: '#ea580c', icon: 'headset',
+    desc: 'Tạo ticket, ghi chú nội bộ, cập nhật & liệt kê ticket Desk.',
+    cats: ['popular', 'cybersma'],
+    modules: [
+      { type: 'desk_action', name: 'Tạo Ticket Desk', kind: 'ACTION', desc: 'Mở ticket hỗ trợ mới trên CyberSMA Desk.', config: { action: 'create_ticket', title: '[Autos] {{trigger.title}}', description: '{{trigger.message}}', priority: 'medium', category: 'support' } },
+      { type: 'desk_action', name: 'Thêm ghi chú nội bộ', kind: 'ACTION', desc: 'Gắn ghi chú IT hoặc bình luận vào ticket Desk.', config: { action: 'add_comment', ticketCode: '{{trigger.ticketCode}}', body: '{{trigger.message}}', isInternal: true } },
+      { type: 'desk_action', name: 'Cập nhật Ticket', kind: 'ACTION', desc: 'Đổi trạng thái, ưu tiên hoặc người phụ trách.', config: { action: 'update_ticket', ticketCode: '{{trigger.ticketCode}}', status: 'in_progress', assigneeName: '' } },
+      { type: 'desk_action', name: 'Lấy danh sách Ticket', kind: 'SEARCH', desc: 'Truy vấn ticket đang mở hoặc trễ SLA.', config: { action: 'list_tickets', status: 'open', limit: 20 } },
+    ],
+  },
+  {
+    id: 'docs', name: 'CyberSMA Docs', color: '#0891b2', icon: 'book',
+    desc: 'Tìm kiếm bài hướng dẫn nhanh trong Knowledge Base.',
+    cats: ['cybersma'],
+    modules: [
+      { type: 'docs_search', name: 'Tìm bài hướng dẫn (KB Search)', kind: 'SEARCH', desc: 'Trả về tiêu đề & link bài viết khớp từ khóa.', config: { query: '{{trigger.title}}', includeInternal: true, limit: 5 } },
+    ],
+  },
+  {
+    id: 'mail_m365', name: 'Email Microsoft 365', color: '#0284c7', icon: 'mail',
+    desc: 'Gửi email thông báo & báo cáo bảng HTML qua M365 dùng chung.',
+    cats: ['popular', 'cybersma'],
+    modules: [
+      { type: 'send_email', name: 'Gửi Email M365', kind: 'ACTION', desc: 'Gửi plain text hoặc báo cáo HTML tới hộp thư bất kỳ.', config: { to: 'admin@company.com', subject: '[Autos] {{trigger.title}}', text: '{{trigger.message}}', html: '' } },
+    ],
+  },
+  {
+    id: 'ai', name: 'AI (Workers / Gemini / OpenAI)', color: '#db2777', icon: 'sparkles',
+    desc: 'Workers AI miễn phí 50 lượt/ngày hoặc gắn key BYOK.',
+    cats: ['ai', 'popular'],
+    modules: [
+      { type: 'ai_node', name: 'Tóm tắt tiếng Việt', kind: 'AI', desc: 'Tóm tắt 3–5 ý chính từ văn bản, email hoặc tin RSS.', config: { provider: 'workers_ai', task: 'summarize', input: '{{trigger.message}}' } },
+      { type: 'ai_node', name: 'Phân loại Ticket (JSON)', kind: 'AI', desc: 'Trả về JSON category, priority & lý do ngắn.', config: { provider: 'workers_ai', task: 'classify', input: '{{trigger.message}}' } },
+      { type: 'ai_node', name: 'Trích xuất JSON có cấu trúc', kind: 'AI', desc: 'Tách dữ liệu tự do thành JSON theo mô tả trường.', config: { provider: 'workers_ai', task: 'extract_json', schemaHint: 'tên, số tiền, mã đơn', input: '{{trigger.message}}' } },
+      { type: 'ai_node', name: 'Dịch sang tiếng Việt', kind: 'AI', desc: 'Dịch nội dung Anh → Việt tự nhiên.', config: { provider: 'workers_ai', task: 'translate_vi', input: '{{trigger.message}}' } },
+      { type: 'ai_node', name: 'Prompt tùy chỉnh', kind: 'AI', desc: 'Tự đặt system prompt với Workers AI / Gemini / OpenAI.', config: { provider: 'workers_ai', task: 'custom', systemPrompt: 'Bạn là trợ lý IT CyberSMA.', input: '{{trigger.message}}' } },
+    ],
+  },
+  {
+    id: 'chat_notify', name: 'Chat & Thông báo', color: '#2563eb', icon: 'chat',
+    desc: 'Microsoft Teams Card, Slack Block Kit, Telegram & Discord.',
+    cats: ['popular', 'external'],
+    modules: [
+      { type: 'chat_notify', name: 'Microsoft Teams Card', kind: 'ACTION', desc: 'Gửi AdaptiveCard v1.4 kèm nút liên kết.', config: { channel: 'teams', severity: 'info', title: '{{trigger.title}}', message: '{{trigger.message}}', linkUrl: '', linkLabel: 'Xem chi tiết' } },
+      { type: 'chat_notify', name: 'Slack Block Kit', kind: 'ACTION', desc: 'Gửi thông báo Block Kit chuẩn Slack.', config: { channel: 'slack', severity: 'info', title: '{{trigger.title}}', message: '{{trigger.message}}', linkUrl: '', linkLabel: 'Xem chi tiết' } },
+      { type: 'chat_notify', name: 'Telegram HTML', kind: 'ACTION', desc: 'Gửi tin nhắn HTML tới Bot/Nhóm Telegram.', config: { channel: 'telegram', severity: 'info', title: '{{trigger.title}}', message: '{{trigger.message}}', chatId: '' } },
+      { type: 'chat_notify', name: 'Discord Embed', kind: 'ACTION', desc: 'Gửi Embed có màu theo mức độ cảnh báo.', config: { channel: 'discord', severity: 'info', title: '{{trigger.title}}', message: '{{trigger.message}}' } },
+    ],
+  },
+  {
+    id: 'tools', name: 'Tools & Format', color: '#7c3aed', icon: 'wrench',
+    desc: 'Biến tạm, JSON, Ngày giờ VN, Bảng HTML, CSV & Markdown.',
+    cats: ['builtin'],
+    modules: [
+      { type: 'set_variable', name: 'Đặt biến tạm (Set Variable)', kind: 'TOOL', desc: 'Lưu biến {{vars.*}} dùng ở các module sau.', config: { vars: { summary: '{{trigger.title}}' } } },
+      { type: 'transform', name: 'Biến đổi JSON', kind: 'TOOL', desc: 'Tạo object JSON mới từ template biến.', config: { output: { text: '{{trigger.title}} — {{trigger.message}}' } } },
+      { type: 'date_time', name: 'Ngày / Giờ Việt Nam', kind: 'TOOL', desc: 'Định dạng thời gian Asia/Ho_Chi_Minh, cộng/trừ ngày.', config: { input: '', timezone: 'Asia/Ho_Chi_Minh', offsetDays: 0, offsetMinutes: 0 } },
+      { type: 'data_format', name: 'Mảng → Bảng HTML', kind: 'FORMAT', desc: 'Dựng bảng HTML đẹp nhúng thẳng vào Email M365.', config: { operation: 'html_table', sourceField: 'trigger.items', columns: '' } },
+      { type: 'data_format', name: 'Mảng → CSV', kind: 'FORMAT', desc: 'Xuất chuỗi CSV chuẩn RFC-4180.', config: { operation: 'csv_build', sourceField: 'trigger.items', columns: '' } },
+      { type: 'data_format', name: 'Markdown → HTML', kind: 'FORMAT', desc: 'Chuyển Markdown an toàn sang HTML.', config: { operation: 'markdown_html', input: '# Tiêu đề\n- Mục 1' } },
+      { type: 'data_format', name: 'Phân tích chuỗi JSON', kind: 'FORMAT', desc: 'Parse JSON string thành object sử dụng được.', config: { operation: 'json_parse', input: '{{trigger.message}}' } },
+    ],
+  },
+  {
+    id: 'http', name: 'HTTP', color: '#0369a1', icon: 'globe',
+    desc: 'Gọi mọi REST API / Webhook HTTPS bên ngoài (bảo vệ SSRF).',
+    cats: ['popular', 'external'],
+    modules: [
+      { type: 'http_request', name: 'Gửi HTTP / REST Request', kind: 'ACTION', desc: 'GET / POST / PUT / PATCH / DELETE HTTPS.', config: { method: 'POST', url: '', connectionId: '', body: { text: '{{trigger.message}}' } } },
+    ],
+  },
+  {
+    id: 'webhooks', name: 'Webhooks', color: '#be123c', icon: 'webhooks',
+    desc: 'Trả HTTP Status & JSON tùy biến ngay trong request webhook.',
+    cats: ['builtin', 'external'],
+    modules: [
+      { type: 'webhook_response', name: 'Webhook Response (Trả JSON)', kind: 'RESPONSE', desc: 'Biến quy trình thành mini-API trả phản hồi tùy chỉnh.', config: { statusCode: 200, contentType: 'application/json; charset=utf-8', body: { ok: true, message: 'Đã xử lý' } } },
+    ],
+  },
+  {
+    id: 'datastore', name: 'Data Store', color: '#0e7490', icon: 'datastore',
+    desc: 'Bộ nhớ key/value bền vững chống spam & đếm số lần chạy.',
+    cats: ['builtin'],
+    modules: [
+      { type: 'datastore', name: 'Đọc khóa (GET)', kind: 'SEARCH', desc: 'Lấy giá trị đã lưu theo key.', config: { operation: 'get', key: 'alert:{{trigger.title}}' } },
+      { type: 'datastore', name: 'Lưu khóa (SET)', kind: 'ACTION', desc: 'Ghi giá trị kèm TTL tự hết hạn.', config: { operation: 'set', key: 'alert:{{trigger.title}}', value: 'seen', ttlSeconds: 1800 } },
+      { type: 'datastore', name: 'Tăng bộ đếm (INCREMENT)', kind: 'ACTION', desc: 'Cộng thêm 1 (hoặc N) vào khóa số.', config: { operation: 'increment', key: 'counter:daily', delta: 1 } },
+      { type: 'datastore', name: 'Xóa khóa (DELETE)', kind: 'ACTION', desc: 'Xóa vĩnh viễn khóa khỏi Data Store.', config: { operation: 'delete', key: 'alert:{{trigger.title}}' } },
+    ],
+  },
+  {
+    id: 'text_parser', name: 'Text Parser', color: '#6d28d9', icon: 'text',
+    desc: 'Regex, thay thế chuỗi, tách mảng & chuẩn hóa chữ hoa/thường.',
+    cats: ['builtin'],
+    modules: [
+      { type: 'text_parser', name: 'Trích xuất Regex', kind: 'TOOL', desc: 'Lấy mã ticket, email, số tiền bằng RegExp.', config: { operation: 'regex_extract', input: '{{trigger.message}}', pattern: '(TCK-\\d+)' } },
+      { type: 'text_parser', name: 'Thay thế chuỗi', kind: 'TOOL', desc: 'Tìm và thay thế văn bản.', config: { operation: 'replace', input: '{{trigger.message}}', pattern: '', replacement: '' } },
+      { type: 'text_parser', name: 'Tách mảng (Split)', kind: 'TOOL', desc: 'Tách chuỗi thành mảng theo ký tự phân cách.', config: { operation: 'split', input: '{{trigger.message}}', separator: ',' } },
+      { type: 'text_parser', name: 'Cắt & chữ thường / HOA', kind: 'TOOL', desc: 'Trim khoảng trắng và đổi kiểu chữ.', config: { operation: 'trim_lower', input: '{{trigger.message}}' } },
+    ],
+  },
+  {
+    id: 'web_net', name: 'Web, RSS & Mạng', color: '#4f46e5', icon: 'rss',
+    desc: 'HTMLRewriter cào web nhẹ, RSS chống trùng & DNS 1.1.1.1.',
+    cats: ['external'],
+    modules: [
+      { type: 'html_extract', name: 'HTML Extractor (HTMLRewriter)', kind: 'SEARCH', desc: 'Lấy tiêu đề & nội dung theo CSS selector.', config: { url: 'https://example.com', selectors: { heading: 'h1' } } },
+      { type: 'rss_reader', name: 'RSS / Feed Watcher', kind: 'SEARCH', desc: 'Đọc RSS/Atom và lọc bài mới qua Data Store.', config: { url: 'https://www.cloudflarestatus.com/history.rss', limit: 5, dedup: true } },
+      { type: 'net_probe', name: 'HTTP Endpoint Probe', kind: 'SEARCH', desc: 'Đo latency, kiểm tra HTTP status & nội dung.', config: { mode: 'http', url: 'https://cybersma.org/api/health', expectedStatus: 200, containsText: '' } },
+      { type: 'net_probe', name: 'Tra cứu DNS (DoH 1.1.1.1)', kind: 'SEARCH', desc: 'Kiểm tra bản ghi A, MX, TXT, CNAME, NS.', config: { mode: 'dns', domain: 'cybersma.org', recordType: 'A' } },
+    ],
+  },
+  {
+    id: 'crypto', name: 'Crypto & Bảo mật', color: '#d97706', icon: 'shield',
+    desc: 'Xác thực chữ ký webhook HMAC, SHA-256, Base64, Token & UUID.',
+    cats: ['builtin'],
+    modules: [
+      { type: 'crypto_util', name: 'Xác thực chữ ký HMAC', kind: 'SECURITY', desc: 'So sánh constant-time chữ ký GitHub/Stripe/SePay.', config: { operation: 'hmac_verify', input: '{{trigger.message}}', secret: '', signature: '{{trigger.signature}}', failOnMismatch: true } },
+      { type: 'crypto_util', name: 'Tạo chữ ký HMAC-SHA256', kind: 'SECURITY', desc: 'Ký payload gửi sang hệ thống đối tác.', config: { operation: 'hmac_sha256', input: '{{trigger.message}}', secret: '' } },
+      { type: 'crypto_util', name: 'Băm SHA-256', kind: 'SECURITY', desc: 'Tạo mã hash chống trùng dữ liệu.', config: { operation: 'sha256', input: '{{trigger.message}}' } },
+      { type: 'crypto_util', name: 'Mã hóa / Giải mã Base64', kind: 'SECURITY', desc: 'Chuyển đổi UTF-8 ↔ Base64.', config: { operation: 'base64_encode', input: '{{trigger.message}}' } },
+      { type: 'crypto_util', name: 'Sinh Token / UUID v4', kind: 'SECURITY', desc: 'Tạo khóa ngẫu nhiên an toàn bằng WebCrypto.', config: { operation: 'uuid', input: '' } },
+    ],
+  },
+];
+
+// Map node type -> App visual metadata for Canvas bubbles & Inspector header
+const NODE_TYPE_APP_MAP = {};
+APP_CATALOG.forEach(app => {
+  app.modules.forEach(m => {
+    if (!NODE_TYPE_APP_MAP[m.type]) NODE_TYPE_APP_MAP[m.type] = app;
+  });
+});
+
+// Quick-tools strip on the right edge of App Picker (matching Make.com right circle strip)
+const QUICK_APP_IDS = ['flow_control', 'google_sheets', 'desk', 'it_asset', 'tools', 'datastore', 'text_parser', 'ai', 'http'];
+
+const TRIGGER_LABELS = {
+  webhook: 'Incoming Webhook',
+  schedule: 'Chạy theo lịch (Cron)',
+  manual: 'Chạy thủ công',
+  'desk.ticket.created': 'Desk · Ticket mới',
+  'desk.sla.breached': 'Desk · Quá hạn SLA',
+  'pulse.monitor.down': 'Pulse · Website down',
+  'pulse.monitor.recovered': 'Pulse · Website hồi phục',
+  'it_asset.ticket.created': 'IT Asset · Ticket mới',
+};
 
 const state = {
   me: null,
+  activeView: 'scenarios',
   limits: { maxActiveFlows: 20, maxStepsPerFlow: 0, maxRunsPerDay: 1000, logRetentionDays: 7, maxDatastoreKeys: 500 },
   metrics: { activeFlows: 0, totalFlows: 0, runsToday: 0, connections: 0 },
   templates: [],
+  templateFilter: 'all',
   flows: [],
   connections: [],
   runs: [],
+  runsFlowFilter: '',
   datastore: [],
   selectedFlowId: null,
   draftFlow: null,
-  selection: { kind: 'trigger', id: 'trigger' }, // 'trigger' | 'node' | 'edge'
+  dirty: false,
+  selection: null, // { kind: 'trigger' | 'node' | 'edge', id } | null
   lastWebhookToken: '',
   lastTestResult: null,
   testPayloadText: JSON.stringify({
@@ -27,50 +285,28 @@ const state = {
   }, null, 2),
   zoom: 1,
   lastFocusedInput: null,
+  picker: { open: false, sourceId: null, category: 'all', selectedAppId: null, search: '' },
+  starredApps: loadStarredApps(),
 };
 
-const NODE_META = {
-  // CyberSMA ecosystem
-  it_asset_lookup: { short: 'LOOK', label: 'IT Asset · Tra cứu nhân viên', cat: 'cyber' },
-  it_asset_ticket: { short: 'TCK', label: 'IT Asset · Tạo Ticket', cat: 'cyber' },
-  desk_action: { short: 'DESK', label: 'Desk · Ticket / Ghi chú', cat: 'cyber' },
-  docs_search: { short: 'DOCS', label: 'Docs · Tìm hướng dẫn', cat: 'cyber' },
-  send_email: { short: 'MAIL', label: 'Email M365 dùng chung', cat: 'cyber' },
-  // Flow control
-  router: { short: 'RTR', label: 'Router (Rẽ nhánh)', cat: 'flow' },
-  iterator: { short: 'ITR', label: 'Iterator (Tách mảng)', cat: 'flow' },
-  aggregator: { short: 'AGG', label: 'Aggregator (Gom)', cat: 'flow' },
-  filter: { short: 'FLT', label: 'Điều kiện lọc', cat: 'flow' },
-  webhook_response: { short: 'RESP', label: 'Webhook Response JSON', cat: 'flow' },
-  // Data / Cloudflare native / Security
-  datastore: { short: 'KV', label: 'Data Store (Bộ nhớ)', cat: 'data' },
-  text_parser: { short: 'TXT', label: 'Text Parser', cat: 'data' },
-  date_time: { short: 'TIME', label: 'Ngày / Giờ VN', cat: 'data' },
-  set_variable: { short: 'VAR', label: 'Đặt biến tạm', cat: 'data' },
-  transform: { short: 'JSON', label: 'Biến đổi JSON', cat: 'data' },
-  data_format: { short: 'FMT', label: 'Format (Bảng HTML / CSV / MD)', cat: 'data' },
-  html_extract: { short: 'HTML', label: 'HTML Extractor (HTMLRewriter)', cat: 'data' },
-  rss_reader: { short: 'RSS', label: 'RSS / Feed Watcher', cat: 'data' },
-  net_probe: { short: 'DNS', label: 'Net / DNS / HTTP Probe', cat: 'data' },
-  crypto_util: { short: 'HMAC', label: 'Crypto & Verify Chữ ký', cat: 'data' },
-  // AI
-  ai_node: { short: 'AI', label: 'AI (Workers AI / Gemini / OpenAI)', cat: 'ai' },
-  // External connectors
-  chat_notify: { short: 'CHAT', label: 'Chat Notify (Teams/Slack/TG)', cat: 'ext' },
-  google_sheets: { short: 'XLS', label: 'Google Sheets (Read/Append)', cat: 'ext' },
-  http_request: { short: 'HTTP', label: 'HTTP / REST API', cat: 'ext' },
-};
+function loadStarredApps() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(STAR_STORAGE_KEY) || '[]');
+    return Array.isArray(raw) ? raw : ['flow_control', 'desk', 'ai'];
+  } catch {
+    return ['flow_control', 'desk', 'ai'];
+  }
+}
 
-const TRIGGER_LABELS = {
-  webhook: 'Incoming Webhook',
-  schedule: 'Chạy theo lịch (Cron)',
-  manual: 'Chạy thủ công',
-  'desk.ticket.created': 'Desk · Ticket mới',
-  'desk.sla.breached': 'Desk · Quá hạn SLA',
-  'pulse.monitor.down': 'Pulse · Website down',
-  'pulse.monitor.recovered': 'Pulse · Website hồi phục',
-  'it_asset.ticket.created': 'IT Asset · Ticket mới',
-};
+function toggleStarApp(appId) {
+  if (state.starredApps.includes(appId)) {
+    state.starredApps = state.starredApps.filter(id => id !== appId);
+  } else {
+    state.starredApps = [...state.starredApps, appId];
+  }
+  try { localStorage.setItem(STAR_STORAGE_KEY, JSON.stringify(state.starredApps)); } catch { /* ignore */ }
+  renderAppPicker();
+}
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -85,18 +321,54 @@ function svgEl(tag, attrs = {}) {
   return node;
 }
 
+function appOfType(type) {
+  return NODE_TYPE_APP_MAP[type] || { id: 'http', name: type, color: '#475569', icon: 'bolt' };
+}
+
 function toast(msg) {
   const node = document.getElementById('toast');
   if (!node) return;
   node.textContent = msg;
   node.hidden = false;
   clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => { node.hidden = true; }, 3500);
+  toast.timer = setTimeout(() => { node.hidden = true; }, 3400);
 }
 
 function formatDate(unixSec) {
   if (!unixSec) return '—';
   return new Date(Number(unixSec) * 1000).toLocaleString('vi-VN');
+}
+
+function setDirty(flag) {
+  state.dirty = Boolean(flag);
+  const dot = document.getElementById('editor-dirty-dot');
+  const saveBtn = document.getElementById('editor-save-btn');
+  if (dot) dot.hidden = !state.dirty;
+  if (saveBtn) saveBtn.classList.toggle('is-dirty', state.dirty);
+}
+
+function statusBadge(status) {
+  if (status === 'success') return el('span', 'badge ok', 'Thành công');
+  if (status === 'failed') return el('span', 'badge err', 'Lỗi');
+  if (status === 'skipped') return el('span', 'badge warn', 'Bỏ qua (lọc)');
+  return el('span', 'badge', 'Chưa chạy');
+}
+
+function triggerSummaryText(flow) {
+  if (!flow) return 'Webhook';
+  if (flow.triggerType === 'schedule') {
+    const cfg = flow.triggerConfig || {};
+    const m = cfg.mode || 'daily_at';
+    if (m === 'every_15m') return 'Mỗi 15 phút';
+    if (m === 'every_30m') return 'Mỗi 30 phút';
+    if (m === 'hourly') return 'Mỗi giờ';
+    if (m === 'weekly_at') {
+      const days = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
+      return `${days[Number(cfg.dayOfWeek ?? 1)] || 'T2'} lúc ${cfg.time || '08:00'}`;
+    }
+    return `Hằng ngày ${cfg.time || '08:00'}`;
+  }
+  return TRIGGER_LABELS[flow.triggerType] || flow.triggerType;
 }
 
 async function api(path, options = {}) {
@@ -110,58 +382,13 @@ async function api(path, options = {}) {
   return body;
 }
 
-function switchTab(tab) {
-  document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('is-active', b.dataset.tab === tab));
-  document.getElementById('tab-flows').hidden = tab !== 'flows';
-  document.getElementById('tab-datastore').hidden = tab !== 'datastore';
-  document.getElementById('tab-connections').hidden = tab !== 'connections';
-  document.getElementById('tab-runs').hidden = tab !== 'runs';
-  if (tab === 'datastore') loadDatastore();
-  if (tab === 'connections') loadConnections();
-  if (tab === 'runs') loadRuns();
-}
-
-function statusBadge(status) {
-  if (status === 'success') return el('span', 'badge ok', 'Thành công');
-  if (status === 'failed') return el('span', 'badge err', 'Lỗi');
-  if (status === 'skipped') return el('span', 'badge warn', 'Bỏ qua (lọc)');
-  return el('span', 'badge', 'Chưa chạy');
-}
-
 function ensureGraph(flow) {
   if (!flow.graph || !Array.isArray(flow.graph.nodes)) {
-    flow.graph = { version: 2, triggerUi: { x: 60, y: 190 }, nodes: [], edges: [] };
+    flow.graph = { version: 2, triggerUi: { x: 140, y: 240 }, nodes: [], edges: [] };
   }
-  if (!flow.graph.triggerUi) flow.graph.triggerUi = { x: 60, y: 190 };
+  if (!flow.graph.triggerUi) flow.graph.triggerUi = { x: 140, y: 240 };
   if (!Array.isArray(flow.graph.edges)) flow.graph.edges = [];
   return flow.graph;
-}
-
-function defaultNodeConfig(type) {
-  if (type === 'router') return {};
-  if (type === 'iterator') return { arrayField: 'trigger.items', separator: ',' };
-  if (type === 'aggregator') return { itemTemplate: '• {{item}}', separator: '\n' };
-  if (type === 'filter') return { field: 'trigger.severity', operator: 'equals', value: 'high' };
-  if (type === 'datastore') return { operation: 'get', key: 'alert:{{trigger.title}}', value: '', ttlSeconds: 1800 };
-  if (type === 'text_parser') return { operation: 'trim_lower', input: '{{trigger.message}}', pattern: '', replacement: '', separator: ',' };
-  if (type === 'date_time') return { input: '', timezone: 'Asia/Ho_Chi_Minh', offsetDays: 0, offsetMinutes: 0 };
-  if (type === 'set_variable') return { vars: { summary: '{{trigger.title}}' } };
-  if (type === 'transform') return { output: { text: '{{trigger.title}} — {{trigger.message}}' } };
-  if (type === 'send_email') return { to: 'admin@company.com', subject: '[Autos] {{trigger.title}}', text: '{{trigger.message}}', html: '' };
-  if (type === 'it_asset_ticket') return { title: '[Autos] {{trigger.title}}', description: '{{trigger.message}}', template: 'STANDARD', category: 'OTHER', priority: 'MEDIUM', fullName: '{{trigger.fullName}}', email: '{{trigger.email}}' };
-  if (type === 'it_asset_lookup') return { query: '{{trigger.email}}' };
-  if (type === 'docs_search') return { query: '{{trigger.title}}', includeInternal: true, limit: 5 };
-  if (type === 'desk_action') return { action: 'add_comment', ticketCode: '{{trigger.ticketCode}}', title: '[Autos] {{trigger.title}}', description: '{{trigger.message}}', body: '{{trigger.message}}', priority: 'medium', category: 'support', status: 'open', isInternal: true };
-  if (type === 'chat_notify') return { channel: 'teams', connectionId: '', url: '', severity: 'info', title: '{{trigger.title}}', message: '{{trigger.message}}', linkUrl: '', linkLabel: 'Xem chi tiết', chatId: '' };
-  if (type === 'webhook_response') return { statusCode: 200, contentType: 'application/json; charset=utf-8', body: { ok: true, message: 'Đã xử lý' } };
-  if (type === 'html_extract') return { url: 'https://example.com', selectors: { heading: 'h1' } };
-  if (type === 'rss_reader') return { url: 'https://www.cloudflarestatus.com/history.rss', limit: 5, dedup: true, storePrefix: '' };
-  if (type === 'net_probe') return { mode: 'http', url: 'https://cybersma.org/api/health', expectedStatus: 200, containsText: '', domain: 'cybersma.org', recordType: 'A' };
-  if (type === 'data_format') return { operation: 'html_table', sourceField: 'trigger.items', columns: '', input: '' };
-  if (type === 'crypto_util') return { operation: 'sha256', input: '{{trigger.message}}', secret: '', signature: '', connectionId: '', failOnMismatch: true };
-  if (type === 'google_sheets') return { operation: 'append_row', connectionId: '', spreadsheetId: '', range: 'Sheet1!A:D', values: ['{{trigger.title}}', '{{trigger.message}}'], matchColumn: '', matchValue: '' };
-  if (type === 'ai_node') return { provider: 'workers_ai', connectionId: '', task: 'summarize', model: '', input: '{{trigger.message}}', schemaHint: '' };
-  return { method: 'POST', url: '', connectionId: '', body: { text: '{{trigger.message}}' } };
 }
 
 function nextNodeId(graph) {
@@ -182,142 +409,355 @@ function nextEdgeId(graph) {
   return `ed${max + 1}`;
 }
 
-function addNodeToGraph(type, sourceId = null) {
-  if (!state.draftFlow || !state.me?.canEdit) return;
-  const g = ensureGraph(state.draftFlow);
-  const srcPos = sourceId === 'trigger'
-    ? g.triggerUi
-    : (g.nodes.find(n => n.id === sourceId)?.ui || (g.nodes[g.nodes.length - 1]?.ui || g.triggerUi));
-  const siblings = sourceId ? g.edges.filter(e => e.source === sourceId).length : 0;
-  const id = nextNodeId(g);
-  const meta = NODE_META[type] || { label: type };
-  const node = {
-    id,
-    type,
-    name: meta.label.split(' (')[0],
-    ui: {
-      x: Math.max(40, Math.min(1980, srcPos.x + 200)),
-      y: Math.max(40, Math.min(1040, srcPos.y + (siblings ? siblings * 120 : 0))),
-    },
-    onError: 'stop',
-    config: defaultNodeConfig(type),
-  };
-  g.nodes.push(node);
-  if (sourceId) {
-    g.edges.push({
-      id: nextEdgeId(g),
-      source: sourceId,
-      target: id,
-      label: '',
-      isFallback: false,
-      isErrorRoute: false,
-      filter: null,
-    });
-  }
-  state.selection = { kind: 'node', id: node.id };
-  renderCanvas();
-  renderInspector();
+// --- Navigation between Studio Views ---
+function switchView(view) {
+  state.activeView = view;
+  const views = ['scenarios', 'editor', 'templates', 'connections', 'webhooks', 'datastore', 'runs', 'overview'];
+  views.forEach(v => {
+    const sec = document.getElementById(`view-${v}`);
+    if (sec) sec.hidden = v !== view;
+  });
+  document.querySelectorAll('#rail-nav .rail-item').forEach(btn => {
+    const active = btn.dataset.view === view || (view === 'editor' && btn.dataset.view === 'scenarios');
+    btn.classList.toggle('is-active', active);
+  });
+  closeAppPicker();
+  if (view === 'scenarios') renderScenariosView();
+  if (view === 'templates') renderTemplatesView();
+  if (view === 'connections') loadConnections();
+  if (view === 'webhooks') renderWebhooksView();
+  if (view === 'datastore') loadDatastore();
+  if (view === 'runs') loadRuns();
+  if (view === 'overview') renderOverviewView();
+  if (view === 'editor') renderEditor();
 }
 
-function autoLayoutGraph() {
-  if (!state.draftFlow) return;
-  const g = ensureGraph(state.draftFlow);
-  g.triggerUi = { x: 60, y: 200 };
-  const adj = new Map();
-  g.edges.forEach(e => {
-    const arr = adj.get(e.source) || [];
-    arr.push(e.target);
-    adj.set(e.source, arr);
-  });
-  const levels = new Map([['trigger', 0]]);
-  const queue = ['trigger'];
-  while (queue.length) {
-    const cur = queue.shift();
-    const lv = levels.get(cur) || 0;
-    for (const next of adj.get(cur) || []) {
-      if (!levels.has(next)) {
-        levels.set(next, lv + 1);
-        queue.push(next);
-      }
-    }
-  }
-  const buckets = new Map();
-  g.nodes.forEach(n => {
-    const lv = levels.get(n.id) ?? 1;
-    const b = buckets.get(lv) || [];
-    b.push(n);
-    buckets.set(lv, b);
-  });
-  for (const [lv, list] of buckets.entries()) {
-    const baseY = 200 - ((list.length - 1) * 140) / 2;
-    list.forEach((n, idx) => {
-      n.ui = { x: 60 + lv * 205, y: Math.max(50, Math.round(baseY + idx * 140)) };
-    });
-  }
-  renderCanvas();
+function openFlowInEditor(flow) {
+  state.selectedFlowId = flow.id || null;
+  state.draftFlow = structuredClone(flow);
+  ensureGraph(state.draftFlow);
+  state.selection = null;
+  state.lastWebhookToken = '';
+  state.lastTestResult = null;
+  setDirty(!flow.id);
+  switchView('editor');
 }
 
-function renderMetrics() {
-  const box = document.getElementById('overview-metrics');
+// --- Data Loaders ---
+async function loadOverview() {
+  const data = await api('/api/overview');
+  state.limits = data.limits || state.limits;
+  state.metrics = data.metrics || state.metrics;
+  const sub = document.getElementById('scenarios-subtitle');
+  if (sub && data.workspaceSlug) sub.textContent = `Workspace autos-${data.workspaceSlug}.cybersma.org · Kéo-thả kiểu Make.com`;
+  const ovLabel = document.getElementById('overview-workspace-label');
+  if (ovLabel && data.workspaceSlug) ovLabel.textContent = `Tài nguyên của autos-${data.workspaceSlug}.cybersma.org`;
+}
+
+async function loadFlows() {
+  const data = await api('/api/flows');
+  state.flows = data.flows || [];
+}
+
+async function loadConnections() {
+  const data = await api('/api/connections');
+  state.connections = data.connections || [];
+  renderConnectionsView();
+}
+
+async function loadDatastore() {
+  const data = await api('/api/datastore');
+  state.datastore = data.items || [];
+  renderDatastoreView();
+}
+
+async function loadRuns() {
+  const q = state.runsFlowFilter ? `?flowId=${encodeURIComponent(state.runsFlowFilter)}` : '';
+  const data = await api(`/api/runs${q}`);
+  state.runs = data.runs || [];
+  renderRunsView();
+}
+
+// --- View Renderers ---
+function renderMetricsCards(targetId) {
+  const box = document.getElementById(targetId);
+  if (!box) return;
   const card = (label, value) => {
-    const m = el('div', 'metric');
+    const m = el('div', 'metric-card');
     m.append(el('small', '', label), el('strong', '', value));
     return m;
   };
   box.replaceChildren(
     card('Quy trình đang bật', `${state.metrics.activeFlows} / ${state.limits.maxActiveFlows}`),
     card('Lượt chạy hôm nay', `${state.metrics.runsToday} / ${state.limits.maxRunsPerDay.toLocaleString('vi-VN')}`),
-    card('Số node / quy trình', 'Không giới hạn'),
+    card('Module / quy trình', 'Không giới hạn'),
     card('Lưu nhật ký', `${state.limits.logRetentionDays} ngày`),
+    card('Kết nối mã hóa', `${state.metrics.connections}`),
   );
 }
 
-async function loadOverview() {
-  const data = await api('/api/overview');
-  state.limits = data.limits || state.limits;
-  state.metrics = data.metrics || state.metrics;
-  if (data.workspaceSlug) document.getElementById('workspace-badge').textContent = `autos-${data.workspaceSlug}.cybersma.org`;
-  renderMetrics();
+function renderAppStrip(nodes) {
+  const strip = el('div', 'scenario-app-strip');
+  const seenTypes = [...new Set((nodes || []).map(n => n.type))].slice(0, 7);
+  seenTypes.forEach(type => {
+    const app = appOfType(type);
+    const dot = el('span', 'mini-app-dot');
+    dot.style.background = app.color;
+    dot.title = app.name;
+    dot.append(makeIcon(app.icon, 13));
+    strip.append(dot);
+  });
+  return strip;
 }
 
-async function loadFlows() {
-  const data = await api('/api/flows');
-  state.flows = data.flows || [];
-  renderFlowList();
-}
-
-function renderFlowList() {
-  const list = document.getElementById('flow-list');
-  if (!state.flows.length) {
-    list.replaceChildren(el('p', 'muted', 'Chưa có quy trình nào. Mở mục Mẫu tạo nhanh bên trên!'));
+function renderScenariosView() {
+  renderMetricsCards('scenarios-metrics');
+  const list = document.getElementById('scenario-list');
+  const q = String(document.getElementById('scenario-search')?.value || '').trim().toLowerCase();
+  const filtered = state.flows.filter(f => !q || `${f.name} ${f.flowCode} ${f.description}`.toLowerCase().includes(q));
+  if (!filtered.length) {
+    const empty = el('div', 'panel-card');
+    empty.append(el('p', 'muted', q ? 'Không tìm thấy quy trình phù hợp.' : 'Chưa có quy trình nào. Bấm "+ Tạo quy trình" hoặc "Dùng mẫu" để bắt đầu!'));
+    list.replaceChildren(empty);
     return;
   }
-  list.replaceChildren(...state.flows.map(f => {
-    const row = el('button', `flow-row${state.selectedFlowId === f.id ? ' is-active' : ''}`);
-    row.type = 'button';
+  list.replaceChildren(...filtered.map(f => {
+    const card = el('div', 'scenario-card');
+    const top = el('div', 'scenario-card-top');
+    const titleWrap = el('div');
     const badges = el('div', 'badges');
-    badges.append(
-      el('span', 'badge info', f.flowCode),
-      el('span', f.enabled ? 'badge ok' : 'badge', f.enabled ? 'Bật' : 'Tắt'),
-    );
+    badges.style.marginBottom = '6px';
+    badges.append(el('span', 'badge info', f.flowCode), el('span', 'badge', triggerSummaryText(f)));
     if (f.lastStatus) badges.append(statusBadge(f.lastStatus));
-    const nodeCount = f.graph?.nodes?.length ?? (f.steps || []).length;
-    row.append(badges, el('strong', '', f.name), el('small', '', `${nodeCount} node · ${f.runCount} lượt`));
-    row.addEventListener('click', () => {
-      state.selectedFlowId = f.id;
-      state.draftFlow = structuredClone(f);
-      ensureGraph(state.draftFlow);
-      state.selection = { kind: 'trigger', id: 'trigger' };
-      state.lastWebhookToken = '';
-      state.lastTestResult = null;
-      renderFlowList();
-      renderCanvas();
-      renderInspector();
+    titleWrap.append(badges, el('div', 'scenario-card-title', f.name));
+
+    // Toggle switch inside card (stops click from opening editor)
+    const swWrap = el('label', 'switch-wrap');
+    swWrap.title = 'Bật / Tắt';
+    swWrap.addEventListener('click', ev => ev.stopPropagation());
+    const swInput = el('input');
+    swInput.type = 'checkbox';
+    swInput.checked = Boolean(f.enabled);
+    swInput.disabled = !state.me?.canEdit;
+    swInput.addEventListener('change', async () => {
+      try {
+        const res = await api(`/api/flows/${encodeURIComponent(f.id)}/toggle`, {
+          method: 'POST',
+          body: JSON.stringify({ enabled: swInput.checked }),
+        });
+        f.enabled = res.enabled;
+        toast(res.enabled ? `Đã bật "${f.name}".` : `Đã tạm tắt "${f.name}".`);
+        await loadOverview();
+        renderMetricsCards('scenarios-metrics');
+      } catch (err) {
+        swInput.checked = !swInput.checked;
+        toast(err.message);
+      }
     });
+    const swTrack = el('span', 'switch-track');
+    swTrack.append(el('span', 'switch-thumb'));
+    swWrap.append(swInput, swTrack);
+    top.append(titleWrap, swWrap);
+
+    const nodes = f.graph?.nodes || f.steps || [];
+    const foot = el('div', 'scenario-card-foot');
+    foot.append(
+      el('span', '', `${nodes.length} module · ${f.runCount} lượt chạy`),
+      el('span', '', f.lastRunAt ? formatDate(f.lastRunAt) : 'Chưa chạy lần nào'),
+    );
+    card.append(top, el('div', 'scenario-card-desc', f.description || ''), renderAppStrip(nodes), foot);
+    card.addEventListener('click', () => openFlowInEditor(f));
+    return card;
+  }));
+}
+
+function renderTemplatesView() {
+  const filterWrap = document.getElementById('template-filters');
+  const groups = [
+    ['all', 'Tất cả'],
+    ['cybersma', 'CyberSMA (Desk / Pulse / IT)'],
+    ['schedule', 'Theo lịch (Cron)'],
+    ['webhook', 'Webhook & API'],
+  ];
+  filterWrap.replaceChildren(...groups.map(([id, label]) => {
+    const btn = el('button', state.templateFilter === id ? 'btn-primary btn-sm' : 'btn-ghost btn-sm', label);
+    btn.type = 'button';
+    btn.addEventListener('click', () => { state.templateFilter = id; renderTemplatesView(); });
+    return btn;
+  }));
+
+  const grid = document.getElementById('template-grid');
+  const items = state.templates.filter(t => {
+    if (state.templateFilter === 'all') return true;
+    if (state.templateFilter === 'schedule') return t.triggerType === 'schedule';
+    if (state.templateFilter === 'webhook') return t.triggerType === 'webhook';
+    return ['desk.ticket.created', 'pulse.monitor.down', 'pulse.monitor.recovered', 'it_asset.ticket.created'].includes(t.triggerType);
+  });
+  grid.replaceChildren(...items.map(t => {
+    const card = el('button', 'template-card');
+    card.type = 'button';
+    const badges = el('div', 'badges');
+    badges.append(el('span', 'badge info', TRIGGER_LABELS[t.triggerType] || t.triggerType));
+    card.append(badges, el('strong', '', t.name), el('p', '', t.description), renderAppStrip(t.graph?.nodes || []));
+    card.addEventListener('click', () => {
+      if (!state.me?.canEdit) { toast('Tài khoản Viewer chỉ có quyền xem.'); return; }
+      openFlowInEditor({
+        name: t.name,
+        description: t.description,
+        triggerType: t.triggerType,
+        triggerConfig: structuredClone(t.triggerConfig || {}),
+        enabled: true,
+        graph: structuredClone(t.graph),
+      });
+    });
+    return card;
+  }));
+}
+
+function renderConnectionsView() {
+  const host = document.getElementById('conn-list');
+  if (!state.connections.length) {
+    const empty = el('div', 'panel-card');
+    empty.append(el('p', 'muted', 'Chưa có kết nối nào được lưu. Thêm Webhook Teams/Slack, Google Sheets hoặc AI API Key ở form bên trên.'));
+    host.replaceChildren(empty);
+    return;
+  }
+  host.replaceChildren(...state.connections.map(c => {
+    const row = el('div', 'list-row');
+    const left = el('div', 'inline-row');
+    const iconDot = el('span', 'picker-app-icon');
+    iconDot.style.width = '32px'; iconDot.style.height = '32px';
+    iconDot.style.background = c.kind === 'google_sheets' ? '#0f9d58' : (c.kind.startsWith('ai_') ? '#db2777' : '#2563eb');
+    iconDot.append(makeIcon(c.kind === 'google_sheets' ? 'sheets' : (c.kind.startsWith('ai_') ? 'sparkles' : 'connections'), 16));
+    const info = el('div');
+    info.append(el('strong', '', c.name), el('div', 'muted', `${c.kind.toUpperCase()} · AES-256-GCM · ${formatDate(c.createdAt)}`));
+    left.append(iconDot, info);
+    row.append(left);
+    if (state.me?.canEdit) {
+      const del = el('button', 'btn-danger btn-sm', 'Xóa');
+      del.type = 'button';
+      del.addEventListener('click', async () => {
+        await api(`/api/connections/${encodeURIComponent(c.id)}`, { method: 'DELETE' });
+        toast('Đã xóa kết nối.');
+        await Promise.all([loadConnections(), loadOverview()]);
+      });
+      row.append(del);
+    }
     return row;
   }));
 }
 
+function renderWebhooksView() {
+  const host = document.getElementById('webhooks-list');
+  const hooks = state.flows.filter(f => f.triggerType === 'webhook');
+  if (!hooks.length) {
+    const empty = el('div', 'panel-card');
+    empty.append(el('p', 'muted', 'Chưa có quy trình nào dùng Incoming Webhook.'));
+    host.replaceChildren(empty);
+    return;
+  }
+  host.replaceChildren(...hooks.map(f => {
+    const row = el('div', 'list-row');
+    const left = el('div');
+    const top = el('div', 'inline-row');
+    top.append(el('span', 'badge info', f.flowCode), el('strong', '', f.name), el('span', f.enabled ? 'badge ok' : 'badge', f.enabled ? 'Active' : 'Inactive'));
+    left.append(top, el('div', 'mono-code', `POST ${f.webhookUrl}`));
+    left.lastChild.style.marginTop = '6px';
+    const right = el('div', 'inline-row');
+    const openBtn = el('button', 'btn-ghost btn-sm', 'Mở Editor');
+    openBtn.type = 'button';
+    openBtn.addEventListener('click', () => openFlowInEditor(f));
+    right.append(openBtn);
+    if (state.me?.canEdit) {
+      const rotBtn = el('button', 'btn-primary btn-sm', 'Xoay token');
+      rotBtn.type = 'button';
+      rotBtn.addEventListener('click', async () => {
+        const res = await api(`/api/flows/${encodeURIComponent(f.id)}/rotate-webhook`, { method: 'POST' });
+        await navigator.clipboard?.writeText(res.webhookToken).catch(() => {});
+        toast(`Token mới (đã copy): ${res.webhookToken.slice(0, 12)}...`);
+      });
+      right.append(rotBtn);
+    }
+    row.append(left, right);
+    return row;
+  }));
+}
+
+function renderDatastoreView() {
+  const host = document.getElementById('ds-list');
+  if (!state.datastore.length) {
+    const empty = el('div', 'panel-card');
+    empty.append(el('p', 'muted', 'Kho biến đang trống.'));
+    host.replaceChildren(empty);
+    return;
+  }
+  host.replaceChildren(...state.datastore.map(item => {
+    const row = el('div', 'list-row');
+    const left = el('div');
+    left.append(
+      el('strong', '', item.key),
+      el('div', 'muted', `${JSON.stringify(item.value)}${item.expiresAt ? ` · hết hạn ${formatDate(item.expiresAt)}` : ' · không hết hạn'}`),
+    );
+    row.append(left);
+    if (state.me?.canEdit) {
+      const del = el('button', 'btn-danger btn-sm', 'Xóa');
+      del.type = 'button';
+      del.addEventListener('click', async () => {
+        await api(`/api/datastore/${encodeURIComponent(item.key)}`, { method: 'DELETE' });
+        toast('Đã xóa khóa.');
+        await loadDatastore();
+      });
+      row.append(del);
+    }
+    return row;
+  }));
+}
+
+function renderRunsView() {
+  const clearBtn = document.getElementById('clear-runs-filter-btn');
+  const sub = document.getElementById('runs-subtitle');
+  if (clearBtn) clearBtn.hidden = !state.runsFlowFilter;
+  if (sub) {
+    sub.textContent = state.runsFlowFilter
+      ? `Đang lọc nhật ký của 1 quy trình (${state.runs.length} lượt gần nhất).`
+      : 'Hiển thị tối đa 100 lượt chạy gần nhất và kết quả từng module.';
+  }
+  const host = document.getElementById('runs-list');
+  if (!state.runs.length) {
+    const empty = el('div', 'panel-card');
+    empty.append(el('p', 'muted', 'Chưa có lượt chạy nào trong 7 ngày gần nhất.'));
+    host.replaceChildren(empty);
+    return;
+  }
+  host.replaceChildren(...state.runs.map(r => {
+    const card = el('div', 'run-card');
+    const top = el('div', 'badges');
+    top.append(statusBadge(r.status), el('strong', '', r.flowName || r.flowId), el('span', 'badge info', r.triggerSource), el('small', 'muted', `${r.durationMs} ms · ${formatDate(r.createdAt)}`));
+    card.append(top);
+    if (r.errorMessage) card.append(el('div', 'muted', `Lỗi: ${r.errorMessage}`));
+    const ul = el('ul', 'run-steps');
+    (r.stepsLog || []).forEach(s => ul.append(el('li', '', `${s.nodeId || s.index + 1} (${s.name}): ${s.status} (${s.durationMs || 0} ms) — ${s.message}`)));
+    card.append(ul);
+    return card;
+  }));
+}
+
+function renderOverviewView() {
+  renderMetricsCards('overview-metrics');
+  const host = document.getElementById('overview-apps-grid');
+  host.replaceChildren(...APP_CATALOG.map(app => {
+    const tile = el('div', 'overview-app-tile');
+    const icon = el('span', 'picker-app-icon');
+    icon.style.background = app.color;
+    icon.append(makeIcon(app.icon, 18));
+    const info = el('div');
+    info.append(el('strong', '', app.name), el('small', '', `${app.modules.length} module`));
+    tile.append(icon, info);
+    return tile;
+  }));
+}
+
+// --- Fullscreen Make.com Scenario Editor ---
 function getNodeRunResult(nodeId) {
   if (!state.lastTestResult?.stepsLog) return null;
   const matches = state.lastTestResult.stepsLog.filter(s => s.nodeId === nodeId);
@@ -332,67 +772,61 @@ function renderEdgesOnly() {
   if (!state.draftFlow) return;
   const g = ensureGraph(state.draftFlow);
 
-  const defs = svgEl('defs');
-  const marker = svgEl('marker', { id: 'arrow', viewBox: '0 0 10 10', refX: '8', refY: '5', markerWidth: '6', markerHeight: '6', orient: 'auto-start-reverse' });
-  marker.append(svgEl('path', { d: 'M 0 0 L 10 5 L 0 10 z', fill: '#94a3b8' }));
-  defs.append(marker);
-  edgesSvg.append(defs);
-
-  const posOf = id => {
-    if (id === 'trigger') return g.triggerUi;
-    return g.nodes.find(n => n.id === id)?.ui || null;
-  };
+  const posOf = id => (id === 'trigger' ? g.triggerUi : g.nodes.find(n => n.id === id)?.ui || null);
 
   g.edges.forEach(edge => {
     const p1 = posOf(edge.source);
     const p2 = posOf(edge.target);
     if (!p1 || !p2) return;
-    const x1 = p1.x + BUBBLE_CENTER_X + 33;
+    const x1 = p1.x + BUBBLE_CENTER_X + 37;
     const y1 = p1.y + BUBBLE_CENTER_Y;
-    const x2 = p2.x + BUBBLE_CENTER_X - 33;
+    const x2 = p2.x + BUBBLE_CENTER_X - 37;
     const y2 = p2.y + BUBBLE_CENTER_Y;
-    const dx = Math.max(55, Math.abs(x2 - x1) * 0.45);
+    const dx = Math.max(60, Math.abs(x2 - x1) * 0.45);
     const d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
-    const isSel = state.selection.kind === 'edge' && state.selection.id === edge.id;
+    const isSel = state.selection?.kind === 'edge' && state.selection.id === edge.id;
     const cls = `canvas-edge-path${isSel ? ' is-selected' : ''}${edge.isFallback ? ' is-fallback' : ''}${edge.isErrorRoute ? ' is-error' : ''}`;
-    const path = svgEl('path', { d, class: cls, 'marker-end': 'url(#arrow)' });
+    const path = svgEl('path', { d, class: cls });
     path.addEventListener('click', ev => {
       ev.stopPropagation();
       state.selection = { kind: 'edge', id: edge.id };
       renderEdgesOnly();
-      renderInspector();
+      renderInspectorDrawer();
     });
     edgesSvg.append(path);
 
     const mx = (x1 + x2) / 2;
     const my = (y1 + y2) / 2;
-    const pillText = edge.isErrorRoute
-      ? '⚠ Khi lỗi'
-      : edge.isFallback
-        ? '↪ Fallback'
-        : edge.filter?.field
-          ? `⧩ ${edge.label || `${edge.filter.field} ${edge.filter.operator}`}`
-          : (edge.label || '⧩ Lọc');
-    const pill = el('button', `edge-pill${isSel ? ' is-selected' : ''}${edge.filter?.field ? ' has-filter' : ''}${edge.isFallback ? ' is-fallback' : ''}${edge.isErrorRoute ? ' is-error' : ''}`, pillText);
+    const pill = el('button', `edge-pill${isSel ? ' is-selected' : ''}${edge.filter?.field ? ' has-filter' : ''}${edge.isFallback ? ' is-fallback' : ''}${edge.isErrorRoute ? ' is-error' : ''}`);
     pill.type = 'button';
     pill.style.left = `${mx}px`;
     pill.style.top = `${my}px`;
+    if (edge.isErrorRoute) pill.textContent = '⚠ Khi lỗi';
+    else if (edge.isFallback) pill.textContent = '↪ Fallback';
+    else if (edge.filter?.field) pill.textContent = `⧩ ${edge.label || edge.filter.field}`;
+    else if (edge.label) pill.textContent = edge.label;
+    else pill.append(makeIcon('filter', 11));
+
     pill.addEventListener('click', ev => {
       ev.stopPropagation();
       state.selection = { kind: 'edge', id: edge.id };
-      renderCanvas();
-      renderInspector();
+      renderEdgesOnly();
+      renderInspectorDrawer();
     });
     pillsWrap.append(pill);
   });
 }
 
-function makeBubble({ id, short, name, sub, cat, pos, isTrigger = false }) {
-  const wrap = el('div', `node-wrap${state.selection.id === id && state.selection.kind === (isTrigger ? 'trigger' : 'node') ? ' is-selected' : ''}`);
+function makeModuleBubble({ id, name, sub, color, iconName, pos, isTrigger = false }) {
+  const isSel = state.selection && state.selection.id === id && state.selection.kind === (isTrigger ? 'trigger' : 'node');
+  const wrap = el('div', `node-wrap${isSel ? ' is-selected' : ''}`);
   wrap.style.left = `${pos.x}px`;
   wrap.style.top = `${pos.y}px`;
 
-  const bubble = el('div', `node-bubble cat-${cat}`, short);
+  const bubble = el('div', 'node-bubble');
+  bubble.style.background = color;
+  bubble.append(makeIcon(iconName, 31));
+
   if (!isTrigger) {
     const runRes = getNodeRunResult(id);
     if (runRes) {
@@ -404,19 +838,18 @@ function makeBubble({ id, short, name, sub, cat, pos, isTrigger = false }) {
   }
 
   if (state.me?.canEdit) {
-    const addBtn = el('button', 'node-add-btn', '+');
+    const addBtn = el('button', 'node-add-btn');
     addBtn.type = 'button';
-    addBtn.title = 'Thêm node nối tiếp từ node này';
+    addBtn.title = 'Thêm module nối tiếp';
+    addBtn.append(makeIcon('plus', 13));
     addBtn.addEventListener('pointerdown', ev => ev.stopPropagation());
     addBtn.addEventListener('click', ev => {
       ev.stopPropagation();
-      const type = document.getElementById('add-node-type').value || 'http_request';
-      addNodeToGraph(type, id);
+      openAppPicker(id);
     });
     bubble.append(addBtn);
   }
 
-  // Pointer drag-and-drop
   let dragging = false;
   let moved = false;
   let startX = 0;
@@ -438,8 +871,8 @@ function makeBubble({ id, short, name, sub, cat, pos, isTrigger = false }) {
     const dx = (ev.clientX - startX) / state.zoom;
     const dy = (ev.clientY - startY) / state.zoom;
     if (Math.abs(dx) > 3 || Math.abs(dy) > 3) moved = true;
-    pos.x = Math.max(20, Math.min(2060, Math.round(origX + dx)));
-    pos.y = Math.max(20, Math.min(1080, Math.round(origY + dy)));
+    pos.x = Math.max(30, Math.min(2420, Math.round(origX + dx)));
+    pos.y = Math.max(70, Math.min(1340, Math.round(origY + dy)));
     wrap.style.left = `${pos.x}px`;
     wrap.style.top = `${pos.y}px`;
     renderEdgesOnly();
@@ -448,10 +881,12 @@ function makeBubble({ id, short, name, sub, cat, pos, isTrigger = false }) {
     if (!dragging) return;
     dragging = false;
     bubble.releasePointerCapture(ev.pointerId);
-    if (!moved) {
+    if (moved) {
+      setDirty(true);
+    } else {
       state.selection = { kind: isTrigger ? 'trigger' : 'node', id };
-      renderCanvas();
-      renderInspector();
+      renderEditorCanvas();
+      renderInspectorDrawer();
     }
   });
 
@@ -460,64 +895,45 @@ function makeBubble({ id, short, name, sub, cat, pos, isTrigger = false }) {
   return wrap;
 }
 
-function renderCanvas() {
-  const stage = document.getElementById('canvas-stage');
+function renderEditorCanvas() {
+  const stage = document.getElementById('editor-stage');
   const nodesWrap = document.getElementById('canvas-nodes');
-  const empty = document.getElementById('canvas-empty');
-  const controls = document.getElementById('canvas-controls');
-  const titleEl = document.getElementById('canvas-flow-title');
-  const badgesEl = document.getElementById('canvas-flow-badges');
+  const startEmpty = document.getElementById('editor-start-empty');
   stage.style.transform = `scale(${state.zoom})`;
   document.getElementById('zoom-label').textContent = `${Math.round(state.zoom * 100)}%`;
 
-  if (!state.draftFlow) {
+  if (!state.draftFlow) return;
+  const g = ensureGraph(state.draftFlow);
+  if (g.nodes.length === 0) {
     nodesWrap.replaceChildren();
     document.getElementById('canvas-edges').replaceChildren();
     document.getElementById('canvas-edge-pills').replaceChildren();
-    empty.hidden = false;
-    controls.hidden = true;
-    titleEl.textContent = 'Chọn hoặc tạo quy trình';
-    badgesEl.replaceChildren();
+    startEmpty.hidden = false;
     return;
   }
+  startEmpty.hidden = true;
 
-  empty.hidden = true;
-  controls.hidden = !state.me?.canEdit;
-  titleEl.textContent = state.draftFlow.name || 'Quy trình mới';
-  badgesEl.replaceChildren(
-    ...(state.draftFlow.flowCode ? [el('span', 'badge info', state.draftFlow.flowCode)] : []),
-    el('span', state.draftFlow.enabled ? 'badge ok' : 'badge', state.draftFlow.id ? (state.draftFlow.enabled ? 'Đang bật' : 'Đang tắt') : 'Nháp'),
-  );
-  if (state.draftFlow.id) {
-    document.getElementById('toggle-flow-btn').textContent = state.draftFlow.enabled ? 'Tạm tắt' : 'Bật';
-    document.getElementById('test-flow-btn').disabled = false;
-    document.getElementById('delete-flow-btn').disabled = false;
-  } else {
-    document.getElementById('toggle-flow-btn').textContent = 'Bật';
-    document.getElementById('test-flow-btn').disabled = true;
-    document.getElementById('delete-flow-btn').disabled = true;
-  }
-
-  const g = ensureGraph(state.draftFlow);
+  const isSched = state.draftFlow.triggerType === 'schedule';
+  const trigIcon = isSched ? 'clock' : (state.draftFlow.triggerType === 'webhook' ? 'webhooks' : 'bolt');
   const items = [
-    makeBubble({
+    makeModuleBubble({
       id: 'trigger',
-      short: state.draftFlow.triggerType === 'webhook' ? 'HOOK' : 'TRIG',
-      name: state.draftFlow.triggerType === 'webhook' ? 'Webhook' : 'Trigger',
-      sub: state.draftFlow.triggerType,
-      cat: 'trigger',
+      name: triggerSummaryText(state.draftFlow),
+      sub: 'Trigger',
+      color: '#f38020',
+      iconName: trigIcon,
       pos: g.triggerUi,
       isTrigger: true,
     }),
     ...g.nodes.map(n => {
-      const meta = NODE_META[n.type] || { short: 'NODE', cat: 'ext' };
+      const app = appOfType(n.type);
       const runRes = getNodeRunResult(n.id);
-      return makeBubble({
+      return makeModuleBubble({
         id: n.id,
-        short: meta.short,
-        name: n.name || meta.label,
-        sub: runRes ? `${runRes.durationMs} ms` : n.id,
-        cat: meta.cat,
+        name: n.name || app.name,
+        sub: runRes ? `${runRes.durationMs} ms` : app.name,
+        color: app.color,
+        iconName: app.icon,
         pos: n.ui,
         isTrigger: false,
       });
@@ -527,8 +943,275 @@ function renderCanvas() {
   renderEdgesOnly();
 }
 
+function renderEditorTopBars() {
+  if (!state.draftFlow) return;
+  const canEdit = Boolean(state.me?.canEdit);
+  const nameInp = document.getElementById('editor-name-input');
+  nameInp.value = state.draftFlow.name || 'Quy trình mới';
+  nameInp.disabled = !canEdit;
+
+  const codeBadge = document.getElementById('editor-code-badge');
+  if (state.draftFlow.flowCode) {
+    codeBadge.textContent = state.draftFlow.flowCode;
+    codeBadge.hidden = false;
+  } else {
+    codeBadge.hidden = true;
+  }
+
+  const trigIcon = document.getElementById('editor-trigger-chip-icon');
+  trigIcon.replaceChildren(makeIcon(state.draftFlow.triggerType === 'schedule' ? 'clock' : (state.draftFlow.triggerType === 'webhook' ? 'webhooks' : 'bolt'), 14));
+  document.getElementById('editor-trigger-chip-label').textContent = triggerSummaryText(state.draftFlow);
+
+  const sw = document.getElementById('editor-active-switch');
+  sw.checked = Boolean(state.draftFlow.enabled);
+  sw.disabled = !canEdit || !state.draftFlow.id;
+  document.getElementById('editor-active-label').textContent = state.draftFlow.enabled ? 'Bật' : 'Tắt';
+
+  document.getElementById('editor-delete-btn').disabled = !canEdit || !state.draftFlow.id;
+  document.getElementById('editor-run-btn').disabled = !canEdit || !state.draftFlow.id;
+  document.getElementById('editor-save-btn').disabled = !canEdit;
+  document.getElementById('dock-add-btn').disabled = !canEdit;
+}
+
+function renderEditor() {
+  if (!state.draftFlow) { switchView('scenarios'); return; }
+  renderEditorTopBars();
+  renderEditorCanvas();
+  renderInspectorDrawer();
+}
+
+function autoLayoutGraph() {
+  if (!state.draftFlow) return;
+  const g = ensureGraph(state.draftFlow);
+  g.triggerUi = { x: 140, y: 240 };
+  const adj = new Map();
+  g.edges.forEach(e => {
+    const arr = adj.get(e.source) || [];
+    arr.push(e.target);
+    adj.set(e.source, arr);
+  });
+  const levels = new Map([['trigger', 0]]);
+  const queue = ['trigger'];
+  while (queue.length) {
+    const cur = queue.shift();
+    const lv = levels.get(cur) || 0;
+    for (const next of adj.get(cur) || []) {
+      if (!levels.has(next)) { levels.set(next, lv + 1); queue.push(next); }
+    }
+  }
+  const buckets = new Map();
+  g.nodes.forEach(n => {
+    const lv = levels.get(n.id) ?? 1;
+    const b = buckets.get(lv) || [];
+    b.push(n);
+    buckets.set(lv, b);
+  });
+  for (const [lv, list] of buckets.entries()) {
+    const baseY = 240 - ((list.length - 1) * 165) / 2;
+    list.forEach((n, idx) => {
+      n.ui = { x: 140 + lv * 220, y: Math.max(95, Math.round(baseY + idx * 165)) };
+    });
+  }
+  setDirty(true);
+  renderEditorCanvas();
+}
+
+// --- 3-Column Make.com App & Module Picker ---
+function openAppPicker(sourceId = null) {
+  if (!state.me?.canEdit || !state.draftFlow) return;
+  state.picker.open = true;
+  state.picker.sourceId = sourceId;
+  state.picker.selectedAppId = null;
+  state.picker.search = '';
+  document.getElementById('picker-search').value = '';
+  document.getElementById('picker-backdrop').hidden = false;
+  document.getElementById('app-picker').hidden = false;
+  renderAppPicker();
+  setTimeout(() => document.getElementById('picker-search')?.focus(), 20);
+}
+
+function closeAppPicker() {
+  state.picker.open = false;
+  const bd = document.getElementById('picker-backdrop');
+  const pk = document.getElementById('app-picker');
+  if (bd) bd.hidden = true;
+  if (pk) pk.hidden = true;
+}
+
+function addModulePresetToGraph(app, mod) {
+  if (!state.draftFlow || !state.me?.canEdit) return;
+  const g = ensureGraph(state.draftFlow);
+  let sourceId = state.picker.sourceId;
+  if (!sourceId && g.nodes.length > 0) sourceId = g.nodes[g.nodes.length - 1].id;
+  if (!sourceId && g.nodes.length === 0) sourceId = 'trigger';
+
+  const srcPos = sourceId === 'trigger'
+    ? g.triggerUi
+    : (g.nodes.find(n => n.id === sourceId)?.ui || g.triggerUi);
+  const siblings = sourceId ? g.edges.filter(e => e.source === sourceId).length : 0;
+  const id = nextNodeId(g);
+  const node = {
+    id,
+    type: mod.type,
+    name: mod.name,
+    ui: {
+      x: Math.max(80, Math.min(2380, srcPos.x + 220)),
+      y: Math.max(95, Math.min(1300, srcPos.y + (siblings ? siblings * 145 : 0))),
+    },
+    onError: 'stop',
+    config: structuredClone(mod.config || {}),
+  };
+  g.nodes.push(node);
+  if (sourceId) {
+    g.edges.push({
+      id: nextEdgeId(g),
+      source: sourceId,
+      target: id,
+      label: '',
+      isFallback: false,
+      isErrorRoute: false,
+      filter: null,
+    });
+  }
+  closeAppPicker();
+  setDirty(true);
+  state.selection = { kind: 'node', id: node.id };
+  renderEditorCanvas();
+  renderInspectorDrawer();
+  toast(`Đã thêm ${app.name} → ${mod.name}`);
+}
+
+function renderAppPicker() {
+  // Left categories
+  const catsEl = document.getElementById('picker-cats');
+  catsEl.replaceChildren(...PICKER_CATEGORIES.map(c => {
+    const b = el('button', `picker-cat-btn${state.picker.category === c.id && !state.picker.search ? ' is-active' : ''}`);
+    b.type = 'button';
+    b.append(makeIcon(c.icon, 15), el('span', '', c.label));
+    b.addEventListener('click', () => {
+      state.picker.category = c.id;
+      state.picker.selectedAppId = null;
+      state.picker.search = '';
+      document.getElementById('picker-search').value = '';
+      renderAppPicker();
+    });
+    return b;
+  }));
+
+  // Right quick-tools circle strip (Make.com style)
+  const quickEl = document.getElementById('picker-quick');
+  quickEl.replaceChildren(...QUICK_APP_IDS.map(appId => {
+    const app = APP_CATALOG.find(a => a.id === appId);
+    if (!app) return el('span');
+    const qb = el('button', 'quick-tool-btn');
+    qb.type = 'button';
+    qb.style.background = app.color;
+    qb.title = app.name;
+    qb.append(makeIcon(app.icon, 16));
+    qb.addEventListener('click', () => {
+      state.picker.selectedAppId = app.id;
+      state.picker.search = '';
+      document.getElementById('picker-search').value = '';
+      renderAppPicker();
+    });
+    return qb;
+  }));
+
+  const headerEl = document.getElementById('picker-header');
+  const listEl = document.getElementById('picker-list');
+  const q = state.picker.search.trim().toLowerCase();
+
+  // Search mode: show matching modules across all apps immediately
+  if (q) {
+    headerEl.replaceChildren(el('span', '', `Kết quả tìm kiếm cho "${state.picker.search}"`));
+    const matches = [];
+    APP_CATALOG.forEach(app => {
+      app.modules.forEach(mod => {
+        if (`${app.name} ${app.desc} ${mod.name} ${mod.desc} ${mod.type}`.toLowerCase().includes(q)) {
+          matches.push({ app, mod });
+        }
+      });
+    });
+    if (!matches.length) {
+      listEl.replaceChildren(el('p', 'muted', 'Không tìm thấy ứng dụng hoặc module phù hợp.'));
+      return;
+    }
+    listEl.replaceChildren(...matches.map(({ app, mod }) => {
+      const row = el('button', 'picker-row');
+      row.type = 'button';
+      const icon = el('span', 'picker-app-icon'); icon.style.background = app.color; icon.append(makeIcon(app.icon, 19));
+      const info = el('div', 'picker-row-info');
+      info.append(el('strong', '', mod.name), el('small', '', `${app.name} · ${mod.desc}`));
+      row.append(icon, info, el('span', 'picker-kind-badge', mod.kind));
+      row.addEventListener('click', () => addModulePresetToGraph(app, mod));
+      return row;
+    }));
+    return;
+  }
+
+  // Level 2: Drill-down into a specific App's modules
+  if (state.picker.selectedAppId) {
+    const app = APP_CATALOG.find(a => a.id === state.picker.selectedAppId);
+    if (app) {
+      const backBtn = el('button', 'picker-back-btn', '← Quay lại');
+      backBtn.type = 'button';
+      backBtn.addEventListener('click', () => { state.picker.selectedAppId = null; renderAppPicker(); });
+      headerEl.replaceChildren(backBtn, el('span', '', `${app.name} (${app.modules.length} module)`));
+      listEl.replaceChildren(...app.modules.map(mod => {
+        const row = el('button', 'picker-row');
+        row.type = 'button';
+        const icon = el('span', 'picker-app-icon'); icon.style.background = app.color; icon.append(makeIcon(app.icon, 19));
+        const info = el('div', 'picker-row-info');
+        info.append(el('strong', '', mod.name), el('small', '', mod.desc));
+        row.append(icon, info, el('span', 'picker-kind-badge', mod.kind));
+        row.addEventListener('click', () => addModulePresetToGraph(app, mod));
+        return row;
+      }));
+      return;
+    }
+  }
+
+  // Level 1: App list for selected category
+  const cat = PICKER_CATEGORIES.find(c => c.id === state.picker.category) || PICKER_CATEGORIES[1];
+  const apps = APP_CATALOG.filter(app => {
+    if (cat.id === 'all') return true;
+    if (cat.id === 'starred') return state.starredApps.includes(app.id);
+    return app.cats.includes(cat.id);
+  });
+  headerEl.replaceChildren(el('span', '', `${cat.label} (${apps.length})`));
+  if (!apps.length) {
+    listEl.replaceChildren(el('p', 'muted', 'Chưa có ứng dụng nào trong danh mục này. Bấm ★ bên cạnh ứng dụng để ghim.'));
+    return;
+  }
+  listEl.replaceChildren(...apps.map(app => {
+    const row = el('div', 'picker-row');
+    row.style.padding = '4px 6px';
+    const mainBtn = el('button', 'picker-row');
+    mainBtn.type = 'button';
+    mainBtn.style.padding = '6px 6px';
+    const icon = el('span', 'picker-app-icon'); icon.style.background = app.color; icon.append(makeIcon(app.icon, 19));
+    const info = el('div', 'picker-row-info');
+    info.append(el('strong', '', app.name), el('small', '', `${app.modules.length} module · ${app.desc}`));
+    mainBtn.append(icon, info);
+    mainBtn.addEventListener('click', () => {
+      state.picker.selectedAppId = app.id;
+      renderAppPicker();
+    });
+
+    const isStar = state.starredApps.includes(app.id);
+    const starBtn = el('button', `picker-star-btn${isStar ? ' is-starred' : ''}`, isStar ? '★' : '☆');
+    starBtn.type = 'button';
+    starBtn.title = isStar ? 'Bỏ ghim' : 'Ghim ứng dụng';
+    starBtn.addEventListener('click', ev => { ev.stopPropagation(); toggleStarApp(app.id); });
+
+    row.append(mainBtn, starBtn);
+    return row;
+  }));
+}
+
+// --- Floating Inspector Drawer (Module / Trigger / Edge) ---
 function collectDataPills(excludeNodeId = '') {
-  const pills = ['trigger.title', 'trigger.message', 'trigger.severity', 'trigger.email', 'trigger.fullName', 'trigger.items', 'flow.name', 'item', 'index', 'error.message'];
+  const pills = ['trigger.title', 'trigger.message', 'trigger.severity', 'trigger.email', 'trigger.requesterEmail', 'trigger.ticketCode', 'trigger.fullName', 'trigger.items', 'flow.name', 'item', 'index', 'error.message'];
   const g = state.draftFlow?.graph;
   if (g) {
     for (const n of g.nodes) {
@@ -553,10 +1236,7 @@ function buildPillPicker(excludeNodeId) {
     btn.type = 'button';
     btn.addEventListener('click', () => {
       const target = state.lastFocusedInput;
-      if (!target || !document.body.contains(target)) {
-        toast(`Biến: {{${token}}}`);
-        return;
-      }
+      if (!target || !document.body.contains(target)) { toast(`Biến: {{${token}}}`); return; }
       const insert = `{{${token}}}`;
       const start = target.selectionStart ?? target.value.length;
       const end = target.selectionEnd ?? target.value.length;
@@ -575,12 +1255,18 @@ function bindFieldFocus(input) {
   return input;
 }
 
-function renderInspector() {
-  const host = document.getElementById('inspector-card');
-  if (!state.draftFlow) {
-    host.replaceChildren(el('h3', '', 'Cấu hình'), el('p', 'muted', 'Chọn một quy trình trên danh sách bên trái.'));
+function renderInspectorDrawer() {
+  const drawer = document.getElementById('inspector-drawer');
+  const body = document.getElementById('inspector-body');
+  const dot = document.getElementById('inspector-app-dot');
+  const titleEl = document.getElementById('inspector-title');
+  const subEl = document.getElementById('inspector-subtitle');
+
+  if (!state.draftFlow || !state.selection) {
+    drawer.hidden = true;
     return;
   }
+  drawer.hidden = false;
   const canEdit = Boolean(state.me?.canEdit);
   const g = ensureGraph(state.draftFlow);
   const stack = el('div', 'form-stack');
@@ -594,41 +1280,53 @@ function renderInspector() {
     inp.placeholder = placeholder;
     inp.disabled = !canEdit;
     bindFieldFocus(inp);
-    inp.addEventListener('input', () => onInput(inp.value));
+    inp.addEventListener('input', () => { setDirty(true); onInput(inp.value); });
     l.append(inp);
     return l;
   };
 
   if (state.selection.kind === 'trigger') {
-    stack.append(el('h3', '', 'Cấu hình Trigger & Quy trình'));
+    dot.style.background = '#f38020';
+    dot.replaceChildren(makeIcon(state.draftFlow.triggerType === 'schedule' ? 'clock' : 'webhooks', 16));
+    titleEl.textContent = 'Trigger & Cài đặt';
+    subEl.textContent = triggerSummaryText(state.draftFlow);
+
     stack.append(mkField('Tên quy trình *', state.draftFlow.name, v => {
       state.draftFlow.name = v;
-      document.getElementById('canvas-flow-title').textContent = v || 'Quy trình mới';
+      document.getElementById('editor-name-input').value = v;
     }));
     const trigSel = el('select'); trigSel.disabled = !canEdit;
     Object.entries(TRIGGER_LABELS).forEach(([k, v]) => trigSel.append(new Option(v, k, false, k === state.draftFlow.triggerType)));
-    trigSel.addEventListener('change', () => { state.draftFlow.triggerType = trigSel.value; renderCanvas(); renderInspector(); });
+    trigSel.addEventListener('change', () => {
+      state.draftFlow.triggerType = trigSel.value;
+      setDirty(true);
+      renderEditorTopBars();
+      renderEditorCanvas();
+      renderInspectorDrawer();
+    });
     const tl = el('label', '', 'Loại Trigger'); tl.append(trigSel);
     stack.append(tl);
+
     if (state.draftFlow.triggerType === 'schedule') {
       const tcfg = state.draftFlow.triggerConfig || (state.draftFlow.triggerConfig = { mode: 'daily_at', time: '08:00', timezone: 'Asia/Ho_Chi_Minh', dayOfWeek: 1 });
       const modeSel = el('select'); modeSel.disabled = !canEdit;
       [['every_15m', 'Mỗi 15 phút'], ['every_30m', 'Mỗi 30 phút'], ['hourly', 'Mỗi giờ'], ['daily_at', 'Hằng ngày lúc HH:MM'], ['weekly_at', 'Hằng tuần theo thứ']].forEach(([v, l]) => modeSel.append(new Option(l, v, false, v === (tcfg.mode || 'daily_at'))));
-      modeSel.addEventListener('change', () => { tcfg.mode = modeSel.value; renderInspector(); });
+      modeSel.addEventListener('change', () => { tcfg.mode = modeSel.value; setDirty(true); renderEditorTopBars(); renderInspectorDrawer(); });
       const ml = el('label', '', 'Tần suất lịch'); ml.append(modeSel);
       stack.append(ml);
       if (tcfg.mode === 'daily_at' || tcfg.mode === 'weekly_at' || !tcfg.mode) {
-        stack.append(mkField('Giờ chạy (HH:MM)', tcfg.time || '08:00', v => { tcfg.time = v; }, { placeholder: '08:00' }));
+        stack.append(mkField('Giờ chạy (HH:MM)', tcfg.time || '08:00', v => { tcfg.time = v; renderEditorTopBars(); }, { placeholder: '08:00' }));
       }
       if (tcfg.mode === 'weekly_at') {
         const daySel = el('select'); daySel.disabled = !canEdit;
         [['1', 'Thứ 2'], ['2', 'Thứ 3'], ['3', 'Thứ 4'], ['4', 'Thứ 5'], ['5', 'Thứ 6'], ['6', 'Thứ 7'], ['0', 'Chủ nhật']].forEach(([v, l]) => daySel.append(new Option(l, v, false, Number(v) === Number(tcfg.dayOfWeek ?? 1))));
-        daySel.addEventListener('change', () => { tcfg.dayOfWeek = Number(daySel.value); });
+        daySel.addEventListener('change', () => { tcfg.dayOfWeek = Number(daySel.value); setDirty(true); renderEditorTopBars(); });
         const dl = el('label', '', 'Ngày trong tuần'); dl.append(daySel);
         stack.append(dl);
       }
       stack.append(mkField('Múi giờ', tcfg.timezone || 'Asia/Ho_Chi_Minh', v => { tcfg.timezone = v; }));
     }
+
     stack.append(mkField('Mô tả', state.draftFlow.description, v => { state.draftFlow.description = v; }));
 
     if (state.draftFlow.id && state.draftFlow.triggerType === 'webhook') {
@@ -637,7 +1335,7 @@ function renderInspector() {
       if (state.lastWebhookToken) {
         wh.append(el('strong', '', 'Token (chỉ hiện 1 lần):'), el('code', '', state.lastWebhookToken));
       } else {
-        wh.append(el('small', 'muted', 'Token đã băm SHA-256. Xoay token nếu cần cấp mới.'));
+        wh.append(el('small', 'muted', 'Token đã băm SHA-256. Bấm xoay nếu cần cấp mới.'));
       }
       if (canEdit) {
         const rot = el('button', 'btn-ghost btn-sm', 'Xoay token Webhook');
@@ -646,33 +1344,34 @@ function renderInspector() {
           const res = await api(`/api/flows/${encodeURIComponent(state.draftFlow.id)}/rotate-webhook`, { method: 'POST' });
           state.lastWebhookToken = res.webhookToken;
           toast('Đã tạo token Webhook mới.');
-          renderInspector();
+          renderInspectorDrawer();
         });
         wh.append(rot);
       }
       stack.append(wh);
     }
 
-    stack.append(mkField('JSON dữ liệu chạy thử (Test Payload)', state.testPayloadText, v => { state.testPayloadText = v; }, { textarea: true, mono: true }));
-    host.replaceChildren(stack);
+    stack.append(mkField('Dữ liệu chạy thử (Test Payload JSON)', state.testPayloadText, v => { state.testPayloadText = v; }, { textarea: true, mono: true }));
+    body.replaceChildren(stack);
     return;
   }
 
   if (state.selection.kind === 'edge') {
     const edge = g.edges.find(e => e.id === state.selection.id);
-    if (!edge) { state.selection = { kind: 'trigger', id: 'trigger' }; renderInspector(); return; }
-    stack.append(el('h3', '', `Bộ lọc dây nối (${edge.source} → ${edge.target})`));
-    stack.append(mkField('Nhãn hiển thị', edge.label, v => { edge.label = v; renderEdgesOnly(); }, { placeholder: 'Vd: Khẩn cấp' }));
+    if (!edge) { state.selection = null; renderInspectorDrawer(); return; }
+    dot.style.background = '#475569';
+    dot.replaceChildren(makeIcon('filter', 15));
+    titleEl.textContent = 'Bộ lọc dây nối';
+    subEl.textContent = `${edge.source} → ${edge.target}`;
 
+    stack.append(mkField('Nhãn hiển thị', edge.label, v => { edge.label = v; renderEdgesOnly(); }, { placeholder: 'Vd: Khẩn cấp' }));
     const fbChk = el('input'); fbChk.type = 'checkbox'; fbChk.checked = Boolean(edge.isFallback); fbChk.disabled = !canEdit;
-    fbChk.addEventListener('change', () => { edge.isFallback = fbChk.checked; if (edge.isFallback) edge.isErrorRoute = false; renderEdgesOnly(); });
-    const fbLbl = el('label'); fbLbl.style.flexDirection = 'row'; fbLbl.style.alignItems = 'center'; fbLbl.style.gap = '6px';
-    fbLbl.append(fbChk, el('span', '', 'Nhánh dự phòng (Fallback của Router)'));
+    fbChk.addEventListener('change', () => { edge.isFallback = fbChk.checked; if (edge.isFallback) edge.isErrorRoute = false; setDirty(true); renderEdgesOnly(); });
+    const fbLbl = el('label', 'check-row'); fbLbl.append(fbChk, el('span', '', 'Nhánh dự phòng (Fallback của Router)'));
 
     const errChk = el('input'); errChk.type = 'checkbox'; errChk.checked = Boolean(edge.isErrorRoute); errChk.disabled = !canEdit;
-    errChk.addEventListener('change', () => { edge.isErrorRoute = errChk.checked; if (edge.isErrorRoute) edge.isFallback = false; renderEdgesOnly(); });
-    const errLbl = el('label'); errLbl.style.flexDirection = 'row'; errLbl.style.alignItems = 'center'; errLbl.style.gap = '6px';
-    errLbl.append(errChk, el('span', '', 'Nhánh xử lý lỗi (Error Route)'));
+    errChk.addEventListener('change', () => { edge.isErrorRoute = errChk.checked; if (edge.isErrorRoute) edge.isFallback = false; setDirty(true); renderEdgesOnly(); });
+    const errLbl = el('label', 'check-row'); errLbl.append(errChk, el('span', '', 'Nhánh xử lý lỗi (Error Route)'));
     stack.append(fbLbl, errLbl);
 
     const f = edge.filter || { field: '', operator: 'equals', value: '' };
@@ -680,269 +1379,166 @@ function renderInspector() {
     stack.append(mkField('Trường điều kiện (vd: trigger.severity)', f.field, v => { f.field = v; syncFilter(); }));
     const opSel = el('select'); opSel.disabled = !canEdit;
     [['equals', 'Bằng (=)'], ['not_equals', 'Khác (!=)'], ['contains', 'Chứa'], ['not_contains', 'Không chứa'], ['in', 'Thuộc danh sách (phẩy)'], ['gt', 'Lớn hơn'], ['lt', 'Nhỏ hơn'], ['exists', 'Có tồn tại'], ['not_exists', 'Không tồn tại']].forEach(([v, l]) => opSel.append(new Option(l, v, false, v === f.operator)));
-    opSel.addEventListener('change', () => { f.operator = opSel.value; syncFilter(); });
+    opSel.addEventListener('change', () => { f.operator = opSel.value; setDirty(true); syncFilter(); });
     const opL = el('label', '', 'Toán tử'); opL.append(opSel);
-    stack.append(opL, mkField('Giá trị so sánh', f.value, v => { f.value = v; syncFilter(); }, { placeholder: 'Vd: urgent,high' }));
+    stack.append(opL, mkField('Giá trị so sánh', f.value, v => { f.value = v; syncFilter(); }, { placeholder: 'urgent,high' }));
     stack.append(buildPillPicker(''));
     if (canEdit) {
       const del = el('button', 'btn-danger btn-sm', 'Xóa dây nối'); del.type = 'button';
       del.addEventListener('click', () => {
         g.edges = g.edges.filter(e => e.id !== edge.id);
-        state.selection = { kind: 'trigger', id: 'trigger' };
-        renderCanvas();
-        renderInspector();
+        state.selection = null;
+        setDirty(true);
+        renderEditorCanvas();
+        renderInspectorDrawer();
       });
       stack.append(del);
     }
-    host.replaceChildren(stack);
+    body.replaceChildren(stack);
     return;
   }
 
-  // Node inspector
+  // Node inspector (all 24 node types)
   const node = g.nodes.find(n => n.id === state.selection.id);
-  if (!node) { state.selection = { kind: 'trigger', id: 'trigger' }; renderInspector(); return; }
+  if (!node) { state.selection = null; renderInspectorDrawer(); return; }
+  const app = appOfType(node.type);
   const cfg = node.config || (node.config = {});
-  const meta = NODE_META[node.type] || { label: node.type };
-  stack.append(el('h3', '', `${meta.label} (${node.id})`));
-  stack.append(mkField('Tên hiển thị', node.name, v => { node.name = v; renderCanvas(); }));
+  dot.style.background = app.color;
+  dot.replaceChildren(makeIcon(app.icon, 16));
+  titleEl.textContent = node.name || app.name;
+  subEl.textContent = `${app.name} · ${node.id}`;
+
+  stack.append(mkField('Tên hiển thị', node.name, v => { node.name = v; titleEl.textContent = v || app.name; renderEditorCanvas(); }));
 
   if (node.type === 'router') {
-    stack.append(el('p', 'muted', 'Bấm nút + trên bubble Router để thêm nhiều nhánh. Sau đó bấm vào nhãn giữa từng dây để đặt bộ lọc hoặc đánh dấu Fallback.'));
+    stack.append(el('p', 'muted', 'Bấm nút + bên phải bubble Router để mở thêm nhánh. Sau đó bấm nhãn giữa từng dây nối để cấu hình Filter hoặc Fallback.'));
   } else if (node.type === 'iterator') {
-    stack.append(
-      mkField('Trường mảng cần lặp', cfg.arrayField, v => { cfg.arrayField = v; }, { placeholder: 'trigger.items' }),
-      mkField('Ký tự tách (nếu là chuỗi)', cfg.separator, v => { cfg.separator = v; }, { placeholder: ',' }),
-    );
+    stack.append(mkField('Trường mảng cần lặp', cfg.arrayField, v => { cfg.arrayField = v; }), mkField('Ký tự tách (nếu là chuỗi)', cfg.separator, v => { cfg.separator = v; }));
   } else if (node.type === 'aggregator') {
-    stack.append(
-      mkField('Mẫu từng dòng', cfg.itemTemplate, v => { cfg.itemTemplate = v; }, { placeholder: '• {{item}}' }),
-      mkField('Ký tự nối', cfg.separator, v => { cfg.separator = v; }, { placeholder: '\\n' }),
-    );
+    stack.append(mkField('Mẫu từng dòng', cfg.itemTemplate, v => { cfg.itemTemplate = v; }), mkField('Ký tự nối', cfg.separator, v => { cfg.separator = v; }));
   } else if (node.type === 'filter') {
     stack.append(mkField('Trường kiểm tra', cfg.field, v => { cfg.field = v; }));
     const opSel = el('select'); opSel.disabled = !canEdit;
     [['equals', 'Bằng (=)'], ['not_equals', 'Khác (!=)'], ['contains', 'Chứa'], ['in', 'Thuộc danh sách'], ['gt', 'Lớn hơn'], ['lt', 'Nhỏ hơn'], ['exists', 'Có tồn tại']].forEach(([v, l]) => opSel.append(new Option(l, v, false, v === (cfg.operator || 'equals'))));
-    opSel.addEventListener('change', () => { cfg.operator = opSel.value; });
+    opSel.addEventListener('change', () => { cfg.operator = opSel.value; setDirty(true); });
     const ol = el('label', '', 'Toán tử'); ol.append(opSel);
     stack.append(ol, mkField('Giá trị', cfg.value, v => { cfg.value = v; }));
   } else if (node.type === 'datastore') {
     const opSel = el('select'); opSel.disabled = !canEdit;
     [['get', 'Đọc (GET)'], ['set', 'Ghi (SET)'], ['increment', 'Tăng bộ đếm (INCREMENT)'], ['delete', 'Xóa (DELETE)']].forEach(([v, l]) => opSel.append(new Option(l, v, false, v === (cfg.operation || 'get'))));
-    opSel.addEventListener('change', () => { cfg.operation = opSel.value; });
+    opSel.addEventListener('change', () => { cfg.operation = opSel.value; setDirty(true); });
     const ol = el('label', '', 'Thao tác'); ol.append(opSel);
-    stack.append(
-      ol,
-      mkField('Khóa (Key)', cfg.key, v => { cfg.key = v; }, { placeholder: 'alert:{{trigger.title}}' }),
-      mkField('Giá trị (cho SET)', cfg.value, v => { cfg.value = v; }),
-      mkField('TTL giây (0 = vĩnh viễn)', cfg.ttlSeconds ?? 0, v => { cfg.ttlSeconds = Number(v || 0); }, { type: 'number' }),
-    );
+    stack.append(ol, mkField('Khóa (Key)', cfg.key, v => { cfg.key = v; }), mkField('Giá trị (SET)', cfg.value, v => { cfg.value = v; }), mkField('TTL giây (0 = vĩnh viễn)', cfg.ttlSeconds ?? 0, v => { cfg.ttlSeconds = Number(v || 0); }, { type: 'number' }));
   } else if (node.type === 'text_parser') {
     const opSel = el('select'); opSel.disabled = !canEdit;
     [['trim_lower', 'Cắt & chữ thường'], ['trim_upper', 'Cắt & chữ HOA'], ['split', 'Tách mảng (Split)'], ['replace', 'Thay thế chuỗi'], ['substring', 'Cắt vị trí'], ['regex_extract', 'Regex Extract']].forEach(([v, l]) => opSel.append(new Option(l, v, false, v === (cfg.operation || 'trim_lower'))));
-    opSel.addEventListener('change', () => { cfg.operation = opSel.value; });
+    opSel.addEventListener('change', () => { cfg.operation = opSel.value; setDirty(true); });
     const ol = el('label', '', 'Phép xử lý'); ol.append(opSel);
-    stack.append(
-      ol,
-      mkField('Chuỗi đầu vào', cfg.input, v => { cfg.input = v; }),
-      mkField('Pattern / Từ khóa tìm', cfg.pattern, v => { cfg.pattern = v; }),
-      mkField('Thay thế bằng / Ký tự tách', cfg.replacement, v => { cfg.replacement = v; cfg.separator = v; }),
-    );
+    stack.append(ol, mkField('Chuỗi đầu vào', cfg.input, v => { cfg.input = v; }), mkField('Pattern / Từ khóa', cfg.pattern, v => { cfg.pattern = v; }), mkField('Thay thế / Ký tự tách', cfg.replacement, v => { cfg.replacement = v; cfg.separator = v; }));
   } else if (node.type === 'date_time') {
-    stack.append(
-      mkField('Thời gian đầu vào (để trống = hiện tại)', cfg.input, v => { cfg.input = v; }),
-      mkField('Múi giờ', cfg.timezone || 'Asia/Ho_Chi_Minh', v => { cfg.timezone = v; }),
-      mkField('Cộng/trừ ngày', cfg.offsetDays ?? 0, v => { cfg.offsetDays = Number(v || 0); }, { type: 'number' }),
-      mkField('Cộng/trừ phút', cfg.offsetMinutes ?? 0, v => { cfg.offsetMinutes = Number(v || 0); }, { type: 'number' }),
-    );
+    stack.append(mkField('Thời gian đầu vào (trống = hiện tại)', cfg.input, v => { cfg.input = v; }), mkField('Múi giờ', cfg.timezone || 'Asia/Ho_Chi_Minh', v => { cfg.timezone = v; }), mkField('Cộng/trừ ngày', cfg.offsetDays ?? 0, v => { cfg.offsetDays = Number(v || 0); }, { type: 'number' }), mkField('Cộng/trừ phút', cfg.offsetMinutes ?? 0, v => { cfg.offsetMinutes = Number(v || 0); }, { type: 'number' }));
   } else if (node.type === 'set_variable') {
-    stack.append(mkField('JSON biến tạm (dùng qua {{vars.key}})', JSON.stringify(cfg.vars || {}, null, 2), v => {
-      try { cfg.vars = JSON.parse(v); } catch { /* keep last valid */ }
-    }, { textarea: true, mono: true }));
+    stack.append(mkField('JSON biến tạm ({{vars.key}})', JSON.stringify(cfg.vars || {}, null, 2), v => { try { cfg.vars = JSON.parse(v); } catch { /* keep */ } }, { textarea: true, mono: true }));
   } else if (node.type === 'transform') {
-    stack.append(mkField('JSON đầu ra', JSON.stringify(cfg.output || {}, null, 2), v => {
-      try { cfg.output = JSON.parse(v); } catch { /* keep last valid */ }
-    }, { textarea: true, mono: true }));
+    stack.append(mkField('JSON đầu ra', JSON.stringify(cfg.output || {}, null, 2), v => { try { cfg.output = JSON.parse(v); } catch { /* keep */ } }, { textarea: true, mono: true }));
   } else if (node.type === 'send_email') {
-    stack.append(
-      mkField('Người nhận (Email)', cfg.to, v => { cfg.to = v; }),
-      mkField('Tiêu đề', cfg.subject, v => { cfg.subject = v; }),
-      mkField('Nội dung (Plain text)', cfg.text, v => { cfg.text = v; }, { textarea: true }),
-      mkField('HTML tùy chỉnh (vd: {{nodes.fm1.data.html}})', cfg.html, v => { cfg.html = v; }, { textarea: true, mono: true }),
-    );
+    stack.append(mkField('Người nhận', cfg.to, v => { cfg.to = v; }), mkField('Tiêu đề', cfg.subject, v => { cfg.subject = v; }), mkField('Nội dung (Plain text)', cfg.text, v => { cfg.text = v; }, { textarea: true }), mkField('HTML tùy chỉnh (tùy chọn)', cfg.html, v => { cfg.html = v; }, { textarea: true, mono: true }));
   } else if (node.type === 'it_asset_ticket') {
-    stack.append(
-      mkField('Tiêu đề Ticket', cfg.title, v => { cfg.title = v; }),
-      mkField('Mô tả', cfg.description, v => { cfg.description = v; }, { textarea: true }),
-      mkField('Email nhân viên', cfg.email, v => { cfg.email = v; }),
-    );
+    stack.append(mkField('Tiêu đề Ticket', cfg.title, v => { cfg.title = v; }), mkField('Mô tả', cfg.description, v => { cfg.description = v; }, { textarea: true }), mkField('Email nhân viên', cfg.email, v => { cfg.email = v; }));
   } else if (node.type === 'it_asset_lookup') {
-    stack.append(mkField('Email / Tên / Mã NV cần tra', cfg.query || cfg.email, v => { cfg.query = v; }, { placeholder: '{{trigger.requesterEmail}}' }));
+    stack.append(mkField('Email / Tên / Mã NV', cfg.query || cfg.email, v => { cfg.query = v; }));
   } else if (node.type === 'docs_search') {
-    stack.append(
-      mkField('Từ khóa tìm trong Docs', cfg.query, v => { cfg.query = v; }, { placeholder: '{{trigger.title}}' }),
-      mkField('Số kết quả tối đa', cfg.limit ?? 5, v => { cfg.limit = Number(v || 5); }, { type: 'number' }),
-    );
+    stack.append(mkField('Từ khóa tìm', cfg.query, v => { cfg.query = v; }), mkField('Số kết quả tối đa', cfg.limit ?? 5, v => { cfg.limit = Number(v || 5); }, { type: 'number' }));
     const incChk = el('input'); incChk.type = 'checkbox'; incChk.checked = Boolean(cfg.includeInternal); incChk.disabled = !canEdit;
-    incChk.addEventListener('change', () => { cfg.includeInternal = incChk.checked; });
-    const incLbl = el('label'); incLbl.style.flexDirection = 'row'; incLbl.style.alignItems = 'center'; incLbl.style.gap = '6px';
-    incLbl.append(incChk, el('span', '', 'Bao gồm tài liệu nội bộ IT'));
-    stack.append(incLbl);
+    incChk.addEventListener('change', () => { cfg.includeInternal = incChk.checked; setDirty(true); });
+    const il = el('label', 'check-row'); il.append(incChk, el('span', '', 'Bao gồm tài liệu nội bộ IT')); stack.append(il);
   } else if (node.type === 'desk_action') {
     const actSel = el('select'); actSel.disabled = !canEdit;
-    [['create_ticket', 'Tạo ticket mới'], ['add_comment', 'Thêm ghi chú / bình luận'], ['update_ticket', 'Cập nhật trạng thái / ưu tiên'], ['list_tickets', 'Lấy danh sách ticket']].forEach(([v, l]) => actSel.append(new Option(l, v, false, v === (cfg.action || 'create_ticket'))));
-    actSel.addEventListener('change', () => { cfg.action = actSel.value; renderInspector(); });
-    const al = el('label', '', 'Thao tác Desk'); al.append(actSel);
-    stack.append(al);
+    [['create_ticket', 'Tạo ticket mới'], ['add_comment', 'Thêm ghi chú / bình luận'], ['update_ticket', 'Cập nhật ticket'], ['list_tickets', 'Lấy danh sách ticket']].forEach(([v, l]) => actSel.append(new Option(l, v, false, v === (cfg.action || 'create_ticket'))));
+    actSel.addEventListener('change', () => { cfg.action = actSel.value; setDirty(true); renderInspectorDrawer(); });
+    const al = el('label', '', 'Thao tác Desk'); al.append(actSel); stack.append(al);
     if (cfg.action === 'create_ticket' || !cfg.action) {
-      stack.append(
-        mkField('Tiêu đề ticket', cfg.title, v => { cfg.title = v; }),
-        mkField('Mô tả', cfg.description, v => { cfg.description = v; }, { textarea: true }),
-        mkField('Mức độ (low/medium/high/urgent)', cfg.priority || 'medium', v => { cfg.priority = v; }),
-      );
+      stack.append(mkField('Tiêu đề', cfg.title, v => { cfg.title = v; }), mkField('Mô tả', cfg.description, v => { cfg.description = v; }, { textarea: true }), mkField('Mức độ (low/medium/high/urgent)', cfg.priority || 'medium', v => { cfg.priority = v; }));
     } else if (cfg.action === 'add_comment') {
-      stack.append(
-        mkField('Mã Ticket Desk (vd: {{trigger.ticketCode}})', cfg.ticketCode, v => { cfg.ticketCode = v; }),
-        mkField('Nội dung ghi chú', cfg.body, v => { cfg.body = v; }, { textarea: true }),
-      );
+      stack.append(mkField('Mã Ticket Desk', cfg.ticketCode, v => { cfg.ticketCode = v; }), mkField('Nội dung ghi chú', cfg.body, v => { cfg.body = v; }, { textarea: true }));
       const intChk = el('input'); intChk.type = 'checkbox'; intChk.checked = cfg.isInternal !== false; intChk.disabled = !canEdit;
-      intChk.addEventListener('change', () => { cfg.isInternal = intChk.checked; });
-      const il = el('label'); il.style.flexDirection = 'row'; il.style.alignItems = 'center'; il.style.gap = '6px';
-      il.append(intChk, el('span', '', 'Chỉ ghi chú nội bộ IT'));
-      stack.append(il);
+      intChk.addEventListener('change', () => { cfg.isInternal = intChk.checked; setDirty(true); });
+      const il = el('label', 'check-row'); il.append(intChk, el('span', '', 'Ghi chú nội bộ IT')); stack.append(il);
     } else if (cfg.action === 'update_ticket') {
-      stack.append(
-        mkField('Mã Ticket Desk', cfg.ticketCode, v => { cfg.ticketCode = v; }),
-        mkField('Trạng thái mới (open/in_progress/waiting/resolved/closed)', cfg.status, v => { cfg.status = v; }),
-        mkField('Người phụ trách', cfg.assigneeName, v => { cfg.assigneeName = v; }),
-      );
-    } else if (cfg.action === 'list_tickets') {
-      stack.append(
-        mkField('Lọc trạng thái (trống = tất cả)', cfg.status, v => { cfg.status = v; }, { placeholder: 'open' }),
-        mkField('Giới hạn số dòng', cfg.limit ?? 20, v => { cfg.limit = Number(v || 20); }, { type: 'number' }),
-      );
+      stack.append(mkField('Mã Ticket Desk', cfg.ticketCode, v => { cfg.ticketCode = v; }), mkField('Trạng thái mới', cfg.status, v => { cfg.status = v; }), mkField('Người phụ trách', cfg.assigneeName, v => { cfg.assigneeName = v; }));
+    } else {
+      stack.append(mkField('Lọc trạng thái', cfg.status, v => { cfg.status = v; }), mkField('Giới hạn dòng', cfg.limit ?? 20, v => { cfg.limit = Number(v || 20); }, { type: 'number' }));
     }
   } else if (node.type === 'chat_notify') {
     const connSel = el('select'); connSel.disabled = !canEdit;
     connSel.append(new Option('— Không dùng kết nối đã lưu —', '', false, !cfg.connectionId));
     state.connections.filter(c => ['teams', 'slack', 'discord', 'telegram', 'http'].includes(c.kind)).forEach(c => connSel.append(new Option(`${c.name} (${c.kind})`, c.id, false, c.id === cfg.connectionId)));
-    connSel.addEventListener('change', () => { cfg.connectionId = connSel.value || ''; });
+    connSel.addEventListener('change', () => { cfg.connectionId = connSel.value || ''; setDirty(true); });
     const cl = el('label', '', 'Kết nối Chat'); cl.append(connSel);
     const chSel = el('select'); chSel.disabled = !canEdit;
     [['teams', 'Microsoft Teams Card'], ['slack', 'Slack Block Kit'], ['telegram', 'Telegram HTML'], ['discord', 'Discord Embed']].forEach(([v, l]) => chSel.append(new Option(l, v, false, v === (cfg.channel || 'teams'))));
-    chSel.addEventListener('change', () => { cfg.channel = chSel.value; });
+    chSel.addEventListener('change', () => { cfg.channel = chSel.value; setDirty(true); });
     const chl = el('label', '', 'Định dạng kênh'); chl.append(chSel);
     const sevSel = el('select'); sevSel.disabled = !canEdit;
     [['info', 'Thông tin (Info)'], ['warn', 'Cảnh báo (Warn)'], ['critical', 'Khẩn cấp (Critical)']].forEach(([v, l]) => sevSel.append(new Option(l, v, false, v === (cfg.severity || 'info'))));
-    sevSel.addEventListener('change', () => { cfg.severity = sevSel.value; });
+    sevSel.addEventListener('change', () => { cfg.severity = sevSel.value; setDirty(true); });
     const sl = el('label', '', 'Mức độ'); sl.append(sevSel);
-    stack.append(
-      cl, chl, sl,
-      mkField('Webhook URL (nếu chưa chọn kết nối)', cfg.url, v => { cfg.url = v; }),
-      mkField('Tiêu đề', cfg.title, v => { cfg.title = v; }),
-      mkField('Nội dung', cfg.message, v => { cfg.message = v; }, { textarea: true }),
-      mkField('Nút liên kết URL (tùy chọn)', cfg.linkUrl, v => { cfg.linkUrl = v; }),
-    );
+    stack.append(cl, chl, sl, mkField('Webhook URL (nếu chưa chọn kết nối)', cfg.url, v => { cfg.url = v; }), mkField('Tiêu đề', cfg.title, v => { cfg.title = v; }), mkField('Nội dung', cfg.message, v => { cfg.message = v; }, { textarea: true }), mkField('Link URL (tùy chọn)', cfg.linkUrl, v => { cfg.linkUrl = v; }));
   } else if (node.type === 'webhook_response') {
-    stack.append(
-      mkField('HTTP Status Code', cfg.statusCode ?? 200, v => { cfg.statusCode = Number(v || 200); }, { type: 'number' }),
-      mkField('JSON Body phản hồi', JSON.stringify(cfg.body ?? { ok: true }, null, 2), v => {
-        try { cfg.body = JSON.parse(v); } catch { cfg.body = v; }
-      }, { textarea: true, mono: true }),
-    );
+    stack.append(mkField('HTTP Status Code', cfg.statusCode ?? 200, v => { cfg.statusCode = Number(v || 200); }, { type: 'number' }), mkField('JSON Body phản hồi', JSON.stringify(cfg.body ?? { ok: true }, null, 2), v => { try { cfg.body = JSON.parse(v); } catch { cfg.body = v; } }, { textarea: true, mono: true }));
   } else if (node.type === 'html_extract') {
-    stack.append(
-      mkField('URL trang web HTTPS công khai', cfg.url, v => { cfg.url = v; }),
-      mkField('Map CSS Selector (JSON)', JSON.stringify(cfg.selectors || { heading: 'h1' }, null, 2), v => {
-        try { cfg.selectors = JSON.parse(v); } catch { /* keep last valid */ }
-      }, { textarea: true, mono: true }),
-    );
+    stack.append(mkField('URL HTTPS công khai', cfg.url, v => { cfg.url = v; }), mkField('Map CSS Selector (JSON)', JSON.stringify(cfg.selectors || { heading: 'h1' }, null, 2), v => { try { cfg.selectors = JSON.parse(v); } catch { /* keep */ } }, { textarea: true, mono: true }));
   } else if (node.type === 'rss_reader') {
-    stack.append(
-      mkField('RSS / Atom URL (HTTPS)', cfg.url, v => { cfg.url = v; }),
-      mkField('Số bài tối đa', cfg.limit ?? 10, v => { cfg.limit = Number(v || 10); }, { type: 'number' }),
-    );
+    stack.append(mkField('RSS / Atom URL', cfg.url, v => { cfg.url = v; }), mkField('Số bài tối đa', cfg.limit ?? 10, v => { cfg.limit = Number(v || 10); }, { type: 'number' }));
     const dChk = el('input'); dChk.type = 'checkbox'; dChk.checked = Boolean(cfg.dedup); dChk.disabled = !canEdit;
-    dChk.addEventListener('change', () => { cfg.dedup = dChk.checked; });
-    const dl = el('label'); dl.style.flexDirection = 'row'; dl.style.alignItems = 'center'; dl.style.gap = '6px';
-    dl.append(dChk, el('span', '', 'Chống trùng bài đã đọc qua Data Store'));
-    stack.append(dl);
+    dChk.addEventListener('change', () => { cfg.dedup = dChk.checked; setDirty(true); });
+    const dl = el('label', 'check-row'); dl.append(dChk, el('span', '', 'Chống trùng bài qua Data Store')); stack.append(dl);
   } else if (node.type === 'net_probe') {
     const mSel = el('select'); mSel.disabled = !canEdit;
     [['http', 'HTTP Endpoint Probe'], ['dns', 'DNS-over-HTTPS (1.1.1.1)']].forEach(([v, l]) => mSel.append(new Option(l, v, false, v === (cfg.mode || 'http'))));
-    mSel.addEventListener('change', () => { cfg.mode = mSel.value; renderInspector(); });
-    const ml = el('label', '', 'Chế độ'); ml.append(mSel);
-    stack.append(ml);
-    if (cfg.mode === 'dns') {
-      stack.append(
-        mkField('Tên miền', cfg.domain, v => { cfg.domain = v; }, { placeholder: 'cybersma.org' }),
-        mkField('Loại bản ghi (A/AAAA/CNAME/MX/TXT/NS)', cfg.recordType || 'A', v => { cfg.recordType = v; }),
-      );
-    } else {
-      stack.append(
-        mkField('URL HTTPS cần kiểm tra', cfg.url, v => { cfg.url = v; }),
-        mkField('HTTP Status mong đợi', cfg.expectedStatus ?? 200, v => { cfg.expectedStatus = Number(v || 200); }, { type: 'number' }),
-        mkField('Phải chứa chuỗi (tùy chọn)', cfg.containsText, v => { cfg.containsText = v; }),
-      );
-    }
+    mSel.addEventListener('change', () => { cfg.mode = mSel.value; setDirty(true); renderInspectorDrawer(); });
+    const ml = el('label', '', 'Chế độ'); ml.append(mSel); stack.append(ml);
+    if (cfg.mode === 'dns') stack.append(mkField('Tên miền', cfg.domain, v => { cfg.domain = v; }), mkField('Loại bản ghi (A/MX/TXT/CNAME)', cfg.recordType || 'A', v => { cfg.recordType = v; }));
+    else stack.append(mkField('URL HTTPS', cfg.url, v => { cfg.url = v; }), mkField('Status mong đợi', cfg.expectedStatus ?? 200, v => { cfg.expectedStatus = Number(v || 200); }, { type: 'number' }), mkField('Phải chứa chuỗi', cfg.containsText, v => { cfg.containsText = v; }));
   } else if (node.type === 'data_format') {
     const opSel = el('select'); opSel.disabled = !canEdit;
     [['html_table', 'Mảng → Bảng HTML'], ['csv_build', 'Mảng → CSV'], ['markdown_html', 'Markdown → HTML'], ['json_parse', 'Chuỗi → JSON']].forEach(([v, l]) => opSel.append(new Option(l, v, false, v === (cfg.operation || 'html_table'))));
-    opSel.addEventListener('change', () => { cfg.operation = opSel.value; renderInspector(); });
-    const ol = el('label', '', 'Định dạng'); ol.append(opSel);
-    stack.append(ol);
+    opSel.addEventListener('change', () => { cfg.operation = opSel.value; setDirty(true); renderInspectorDrawer(); });
+    const ol = el('label', '', 'Định dạng'); ol.append(opSel); stack.append(ol);
     if (cfg.operation === 'html_table' || cfg.operation === 'csv_build' || !cfg.operation) {
-      stack.append(
-        mkField('Đường dẫn mảng (vd: nodes.dk1.data.tickets)', cfg.sourceField, v => { cfg.sourceField = v; }),
-        mkField('Danh sách cột (cách nhau dấu phẩy)', Array.isArray(cfg.columns) ? cfg.columns.join(',') : (cfg.columns || ''), v => { cfg.columns = v; }),
-      );
+      stack.append(mkField('Đường dẫn mảng', cfg.sourceField, v => { cfg.sourceField = v; }), mkField('Cột (phẩy)', Array.isArray(cfg.columns) ? cfg.columns.join(',') : (cfg.columns || ''), v => { cfg.columns = v; }));
     } else {
       stack.append(mkField('Nội dung đầu vào', cfg.input, v => { cfg.input = v; }, { textarea: true, mono: true }));
     }
   } else if (node.type === 'crypto_util') {
     const opSel = el('select'); opSel.disabled = !canEdit;
-    [['sha256', 'SHA-256 Hash'], ['hmac_sha256', 'Tạo chữ ký HMAC-SHA256'], ['hmac_verify', 'Xác thực chữ ký HMAC'], ['base64_encode', 'Mã hóa Base64'], ['base64_decode', 'Giải mã Base64'], ['random_token', 'Sinh token ngẫu nhiên'], ['uuid', 'Sinh UUID v4']].forEach(([v, l]) => opSel.append(new Option(l, v, false, v === (cfg.operation || 'sha256'))));
-    opSel.addEventListener('change', () => { cfg.operation = opSel.value; renderInspector(); });
+    [['sha256', 'SHA-256 Hash'], ['hmac_sha256', 'Ký HMAC-SHA256'], ['hmac_verify', 'Xác thực HMAC'], ['base64_encode', 'Mã hóa Base64'], ['base64_decode', 'Giải mã Base64'], ['random_token', 'Sinh token'], ['uuid', 'Sinh UUID v4']].forEach(([v, l]) => opSel.append(new Option(l, v, false, v === (cfg.operation || 'sha256'))));
+    opSel.addEventListener('change', () => { cfg.operation = opSel.value; setDirty(true); renderInspectorDrawer(); });
     const ol = el('label', '', 'Phép toán'); ol.append(opSel);
-    stack.append(ol, mkField('Dữ liệu đầu vào', cfg.input, v => { cfg.input = v; }));
-    if (cfg.operation === 'hmac_sha256' || cfg.operation === 'hmac_verify') {
-      stack.append(mkField('Secret Key', cfg.secret, v => { cfg.secret = v; }));
-    }
-    if (cfg.operation === 'hmac_verify') {
-      stack.append(mkField('Chữ ký nhận được (vd: {{trigger.signature}})', cfg.signature, v => { cfg.signature = v; }));
-    }
+    stack.append(ol, mkField('Đầu vào', cfg.input, v => { cfg.input = v; }));
+    if (cfg.operation === 'hmac_sha256' || cfg.operation === 'hmac_verify') stack.append(mkField('Secret Key', cfg.secret, v => { cfg.secret = v; }));
+    if (cfg.operation === 'hmac_verify') stack.append(mkField('Chữ ký nhận được', cfg.signature, v => { cfg.signature = v; }));
   } else if (node.type === 'google_sheets') {
     const connSel = el('select'); connSel.disabled = !canEdit;
     connSel.append(new Option('— Chọn kết nối Google Sheets —', '', false, !cfg.connectionId));
     state.connections.filter(c => c.kind === 'google_sheets').forEach(c => connSel.append(new Option(c.name, c.id, false, c.id === cfg.connectionId)));
-    connSel.addEventListener('change', () => { cfg.connectionId = connSel.value || ''; });
+    connSel.addEventListener('change', () => { cfg.connectionId = connSel.value || ''; setDirty(true); });
     const cl = el('label', '', 'Kết nối Service Account'); cl.append(connSel);
     const opSel = el('select'); opSel.disabled = !canEdit;
     [['read_rows', 'Đọc các dòng'], ['append_row', 'Thêm dòng mới'], ['lookup_row', 'Tra cứu 1 dòng']].forEach(([v, l]) => opSel.append(new Option(l, v, false, v === (cfg.operation || 'append_row'))));
-    opSel.addEventListener('change', () => { cfg.operation = opSel.value; renderInspector(); });
+    opSel.addEventListener('change', () => { cfg.operation = opSel.value; setDirty(true); renderInspectorDrawer(); });
     const ol = el('label', '', 'Thao tác'); ol.append(opSel);
-    stack.append(
-      cl, ol,
-      mkField('Spreadsheet ID (để trống = lấy từ kết nối)', cfg.spreadsheetId, v => { cfg.spreadsheetId = v; }),
-      mkField('Range (vd: Sheet1!A:D)', cfg.range || 'Sheet1!A:D', v => { cfg.range = v; }),
-    );
-    if (cfg.operation === 'append_row' || !cfg.operation) {
-      stack.append(mkField('Giá trị dòng (JSON array hoặc cách nhau dấu phẩy)', Array.isArray(cfg.values) ? JSON.stringify(cfg.values) : (cfg.values || ''), v => {
-        try { cfg.values = JSON.parse(v); } catch { cfg.values = v; }
-      }, { mono: true }));
-    } else if (cfg.operation === 'lookup_row') {
-      stack.append(
-        mkField('Tên cột cần tìm', cfg.matchColumn, v => { cfg.matchColumn = v; }),
-        mkField('Giá trị cần khớp', cfg.matchValue, v => { cfg.matchValue = v; }),
-      );
-    }
+    stack.append(cl, ol, mkField('Spreadsheet ID', cfg.spreadsheetId, v => { cfg.spreadsheetId = v; }), mkField('Range', cfg.range || 'Sheet1!A:D', v => { cfg.range = v; }));
+    if (cfg.operation === 'append_row' || !cfg.operation) stack.append(mkField('Giá trị dòng (JSON array hoặc dấu phẩy)', Array.isArray(cfg.values) ? JSON.stringify(cfg.values) : (cfg.values || ''), v => { try { cfg.values = JSON.parse(v); } catch { cfg.values = v; } }, { mono: true }));
+    else if (cfg.operation === 'lookup_row') stack.append(mkField('Tên cột', cfg.matchColumn, v => { cfg.matchColumn = v; }), mkField('Giá trị khớp', cfg.matchValue, v => { cfg.matchValue = v; }));
   } else if (node.type === 'ai_node') {
     const pSel = el('select'); pSel.disabled = !canEdit;
     [['workers_ai', 'Cloudflare Workers AI (Free 50/ngày)'], ['gemini', 'Google Gemini (BYOK)'], ['openai', 'OpenAI / Tương thích (BYOK)']].forEach(([v, l]) => pSel.append(new Option(l, v, false, v === (cfg.provider || 'workers_ai'))));
-    pSel.addEventListener('change', () => { cfg.provider = pSel.value; renderInspector(); });
+    pSel.addEventListener('change', () => { cfg.provider = pSel.value; setDirty(true); renderInspectorDrawer(); });
     const pl = el('label', '', 'Nhà cung cấp AI'); pl.append(pSel);
     const tSel = el('select'); tSel.disabled = !canEdit;
     [['summarize', 'Tóm tắt tiếng Việt'], ['classify', 'Phân loại ticket (JSON)'], ['extract_json', 'Trích xuất JSON'], ['translate_vi', 'Dịch sang tiếng Việt'], ['custom', 'Prompt tùy chỉnh']].forEach(([v, l]) => tSel.append(new Option(l, v, false, v === (cfg.task || 'summarize'))));
-    tSel.addEventListener('change', () => { cfg.task = tSel.value; renderInspector(); });
+    tSel.addEventListener('change', () => { cfg.task = tSel.value; setDirty(true); renderInspectorDrawer(); });
     const tl = el('label', '', 'Tác vụ'); tl.append(tSel);
     stack.append(pl, tl);
     if (cfg.provider === 'gemini' || cfg.provider === 'openai') {
@@ -950,45 +1546,34 @@ function renderInspector() {
       const connSel = el('select'); connSel.disabled = !canEdit;
       connSel.append(new Option('— Chọn kết nối API Key —', '', false, !cfg.connectionId));
       state.connections.filter(c => c.kind === wantKind).forEach(c => connSel.append(new Option(c.name, c.id, false, c.id === cfg.connectionId)));
-      connSel.addEventListener('change', () => { cfg.connectionId = connSel.value || ''; });
-      const cl = el('label', '', 'Kết nối AI Key'); cl.append(connSel);
-      stack.append(cl);
+      connSel.addEventListener('change', () => { cfg.connectionId = connSel.value || ''; setDirty(true); });
+      const cl = el('label', '', 'Kết nối API Key'); cl.append(connSel); stack.append(cl);
     }
-    stack.append(
-      mkField('Model (tùy chọn)', cfg.model, v => { cfg.model = v; }),
-      mkField('Nội dung đầu vào', cfg.input, v => { cfg.input = v; }, { textarea: true }),
-    );
-    if (cfg.task === 'extract_json') stack.append(mkField('Mô tả các trường JSON cần tách', cfg.schemaHint, v => { cfg.schemaHint = v; }));
+    stack.append(mkField('Model (tùy chọn)', cfg.model, v => { cfg.model = v; }), mkField('Nội dung đầu vào', cfg.input, v => { cfg.input = v; }, { textarea: true }));
+    if (cfg.task === 'extract_json') stack.append(mkField('Mô tả trường JSON', cfg.schemaHint, v => { cfg.schemaHint = v; }));
     if (cfg.task === 'custom') stack.append(mkField('System Prompt', cfg.systemPrompt, v => { cfg.systemPrompt = v; }, { textarea: true }));
   } else if (node.type === 'http_request') {
     const connSel = el('select'); connSel.disabled = !canEdit;
     connSel.append(new Option('— Không dùng kết nối đã lưu —', '', false, !cfg.connectionId));
     state.connections.forEach(c => connSel.append(new Option(`${c.name} (${c.kind})`, c.id, false, c.id === cfg.connectionId)));
-    connSel.addEventListener('change', () => { cfg.connectionId = connSel.value || ''; });
+    connSel.addEventListener('change', () => { cfg.connectionId = connSel.value || ''; setDirty(true); });
     const cl = el('label', '', 'Kết nối đã lưu'); cl.append(connSel);
-    stack.append(
-      cl,
-      mkField('URL HTTPS', cfg.url, v => { cfg.url = v; }, { placeholder: 'https://hooks.slack.com/...' }),
-      mkField('JSON Body', JSON.stringify(cfg.body || {}, null, 2), v => {
-        try { cfg.body = JSON.parse(v); } catch { /* keep last valid */ }
-      }, { textarea: true, mono: true }),
-    );
+    stack.append(cl, mkField('URL HTTPS', cfg.url, v => { cfg.url = v; }), mkField('JSON Body', JSON.stringify(cfg.body || {}, null, 2), v => { try { cfg.body = JSON.parse(v); } catch { /* keep */ } }, { textarea: true, mono: true }));
   }
 
   stack.append(buildPillPicker(node.id));
 
-  // Error policy
   const errSel = el('select'); errSel.disabled = !canEdit;
-  [['stop', 'Dừng nhánh khi lỗi (mặc định)'], ['ignore', 'Bỏ qua lỗi & chạy tiếp'], ['resume', 'Tiếp tục (ưu tiên Error Route)']].forEach(([v, l]) => errSel.append(new Option(l, v, false, v === (node.onError || 'stop'))));
-  errSel.addEventListener('change', () => { node.onError = errSel.value; });
-  const elbl = el('label', '', 'Khi node bị lỗi'); elbl.append(errSel);
+  [['stop', 'Dừng nhánh khi lỗi (mặc định)'], ['ignore', 'Bỏ qua lỗi & chạy tiếp'], ['resume', 'Ưu tiên nhánh Error Route']].forEach(([v, l]) => errSel.append(new Option(l, v, false, v === (node.onError || 'stop'))));
+  errSel.addEventListener('change', () => { node.onError = errSel.value; setDirty(true); });
+  const elbl = el('label', '', 'Khi module bị lỗi'); elbl.append(errSel);
   stack.append(elbl);
 
   if (canEdit) {
-    // Manual connect to existing node
     const others = g.nodes.filter(n => n.id !== node.id);
     if (others.length) {
       const connRow = el('div', 'inline-row');
+      connRow.style.flexWrap = 'nowrap';
       const targetSel = el('select');
       others.forEach(o => targetSel.append(new Option(`Nối tới: ${o.name} (${o.id})`, o.id)));
       const connBtn = el('button', 'btn-ghost btn-sm', 'Nối dây'); connBtn.type = 'button';
@@ -996,6 +1581,7 @@ function renderInspector() {
         const tgt = targetSel.value;
         if (!g.edges.some(e => e.source === node.id && e.target === tgt)) {
           g.edges.push({ id: nextEdgeId(g), source: node.id, target: tgt, label: '', isFallback: false, isErrorRoute: false, filter: null });
+          setDirty(true);
           renderEdgesOnly();
           toast('Đã nối dây.');
         }
@@ -1003,25 +1589,25 @@ function renderInspector() {
       connRow.append(targetSel, connBtn);
       stack.append(connRow);
     }
-
-    const del = el('button', 'btn-danger btn-sm', 'Xóa node này'); del.type = 'button';
+    const del = el('button', 'btn-danger btn-sm', 'Xóa module này'); del.type = 'button';
     del.addEventListener('click', () => {
       g.nodes = g.nodes.filter(n => n.id !== node.id);
       g.edges = g.edges.filter(e => e.source !== node.id && e.target !== node.id);
-      state.selection = { kind: 'trigger', id: 'trigger' };
-      renderCanvas();
-      renderInspector();
+      state.selection = null;
+      setDirty(true);
+      renderEditorCanvas();
+      renderInspectorDrawer();
     });
     stack.append(del);
   }
 
   const runRes = getNodeRunResult(node.id);
   if (runRes) {
-    stack.append(el('h3', '', `Kết quả chạy thử (${runRes.status} · ${runRes.durationMs} ms)`));
+    stack.append(el('strong', '', `Output (${runRes.status} · ${runRes.durationMs} ms)`));
     stack.append(el('div', 'output-box', JSON.stringify(runRes.data ?? { message: runRes.message }, null, 2)));
   }
 
-  host.replaceChildren(stack);
+  body.replaceChildren(stack);
 }
 
 async function saveCurrentFlow() {
@@ -1056,165 +1642,213 @@ async function saveCurrentFlow() {
       state.selectedFlowId = res.flow.id;
       state.draftFlow = structuredClone(res.flow);
       state.lastWebhookToken = res.webhookToken || '';
-      state.selection = { kind: 'trigger', id: 'trigger' };
       toast('Đã tạo quy trình mới!');
     }
+    setDirty(false);
     await Promise.all([loadOverview(), loadFlows()]);
-    renderCanvas();
-    renderInspector();
+    renderEditorTopBars();
+    renderEditorCanvas();
+    if (state.selection) renderInspectorDrawer();
   } catch (err) {
     toast(err.message);
   }
 }
 
-async function loadDatastore() {
-  const data = await api('/api/datastore');
-  state.datastore = data.items || [];
-  const host = document.getElementById('ds-list');
-  if (!state.datastore.length) {
-    host.replaceChildren(el('p', 'muted', 'Kho biến đang trống.'));
-    return;
-  }
-  host.replaceChildren(...state.datastore.map(item => {
-    const row = el('div', 'list-row');
-    const left = el('div');
-    left.append(
-      el('strong', '', item.key),
-      el('small', 'muted', ` = ${JSON.stringify(item.value)}${item.expiresAt ? ` · hết hạn ${formatDate(item.expiresAt)}` : ''}`),
-    );
-    row.append(left);
-    if (state.me?.canEdit) {
-      const del = el('button', 'btn-danger btn-sm', 'Xóa');
-      del.addEventListener('click', async () => {
-        await api(`/api/datastore/${encodeURIComponent(item.key)}`, { method: 'DELETE' });
-        toast('Đã xóa khóa.');
-        await loadDatastore();
-      });
-      row.append(del);
-    }
-    return row;
-  }));
-}
-
-async function loadConnections() {
-  const data = await api('/api/connections');
-  state.connections = data.connections || [];
-  const host = document.getElementById('conn-list');
-  if (!state.connections.length) {
-    host.replaceChildren(el('p', 'muted', 'Chưa có kết nối nào được lưu.'));
-    return;
-  }
-  host.replaceChildren(...state.connections.map(c => {
-    const row = el('div', 'list-row');
-    const left = el('div');
-    left.append(el('strong', '', c.name), el('small', 'muted', ` · ${c.kind.toUpperCase()} · Đã mã hóa AES-256-GCM · ${formatDate(c.createdAt)}`));
-    row.append(left);
-    if (state.me?.canEdit) {
-      const del = el('button', 'btn-danger btn-sm', 'Xóa');
-      del.addEventListener('click', async () => {
-        await api(`/api/connections/${encodeURIComponent(c.id)}`, { method: 'DELETE' });
-        toast('Đã xóa kết nối.');
-        await loadConnections();
-      });
-      row.append(del);
-    }
-    return row;
-  }));
-}
-
-async function loadRuns() {
-  const data = await api('/api/runs');
-  state.runs = data.runs || [];
-  const host = document.getElementById('runs-list');
-  if (!state.runs.length) {
-    host.replaceChildren(el('p', 'muted', 'Chưa có lượt chạy nào trong 7 ngày gần nhất.'));
-    return;
-  }
-  host.replaceChildren(...state.runs.map(r => {
-    const card = el('div', 'run-card');
-    const top = el('div', 'badges');
-    top.append(statusBadge(r.status), el('strong', '', r.flowName || r.flowId), el('span', 'badge info', r.triggerSource), el('small', 'muted', `${r.durationMs} ms · ${formatDate(r.createdAt)}`));
-    card.append(top);
-    if (r.errorMessage) card.append(el('div', 'muted', `Lỗi: ${r.errorMessage}`));
-    const ul = el('ul', 'run-steps');
-    (r.stepsLog || []).forEach(s => ul.append(el('li', '', `${s.nodeId || s.index + 1} (${s.name}): ${s.status} (${s.durationMs || 0} ms) — ${s.message}`)));
-    card.append(ul);
-    return card;
-  }));
+function hydrateStaticIcons() {
+  document.querySelectorAll('[data-icon]').forEach(node => {
+    node.replaceChildren(makeIcon(node.dataset.icon, 19));
+  });
+  document.getElementById('editor-back-btn').replaceChildren(makeIcon('back', 18));
+  document.getElementById('editor-settings-btn').replaceChildren(makeIcon('settings', 17));
+  document.getElementById('editor-find-btn').replaceChildren(makeIcon('search', 17));
+  document.getElementById('editor-delete-btn').replaceChildren(makeIcon('trash', 17));
+  document.getElementById('dock-run-icon').replaceChildren(makeIcon('play', 14));
+  document.getElementById('editor-payload-btn').replaceChildren(makeIcon('braces', 17));
+  document.getElementById('dock-save-icon').replaceChildren(makeIcon('save', 14));
+  document.getElementById('zoom-out-btn').replaceChildren(makeIcon('minus', 16));
+  document.getElementById('zoom-in-btn').replaceChildren(makeIcon('plus', 16));
+  document.getElementById('auto-layout-btn').replaceChildren(makeIcon('grid', 17));
+  document.getElementById('editor-runs-btn').replaceChildren(makeIcon('runs', 17));
+  document.getElementById('dock-add-btn').replaceChildren(makeIcon('plus', 18));
+  document.getElementById('big-start-symbol').replaceChildren(makeIcon('plus', 46));
+  document.getElementById('inspector-close-btn').replaceChildren(makeIcon('close', 17));
 }
 
 function bindEvents() {
-  document.querySelectorAll('.tab-btn').forEach(btn => btn.addEventListener('click', () => switchTab(btn.dataset.tab)));
-  const addSel = document.getElementById('add-node-type');
-  Object.entries(NODE_META).forEach(([k, v]) => addSel.append(new Option(v.label, k)));
-
-  document.getElementById('zoom-in-btn').addEventListener('click', () => { state.zoom = Math.min(1.5, +(state.zoom + 0.1).toFixed(1)); renderCanvas(); });
-  document.getElementById('zoom-out-btn').addEventListener('click', () => { state.zoom = Math.max(0.5, +(state.zoom - 0.1).toFixed(1)); renderCanvas(); });
-  document.getElementById('auto-layout-btn').addEventListener('click', autoLayoutGraph);
-  document.getElementById('add-node-btn').addEventListener('click', () => {
-    const src = state.selection.kind === 'node' ? state.selection.id : 'trigger';
-    addNodeToGraph(addSel.value, src);
+  document.querySelectorAll('#rail-nav .rail-item').forEach(btn => {
+    btn.addEventListener('click', () => switchView(btn.dataset.view));
   });
-  document.getElementById('save-flow-btn').addEventListener('click', saveCurrentFlow);
-  document.getElementById('toggle-flow-btn').addEventListener('click', async () => {
+  document.getElementById('rail-home-btn').addEventListener('click', () => switchView('scenarios'));
+  document.getElementById('go-templates-btn').addEventListener('click', () => switchView('templates'));
+  document.getElementById('scenario-search').addEventListener('input', renderScenariosView);
+
+  const createNew = () => openFlowInEditor({
+    name: 'Quy trình mới',
+    description: '',
+    triggerType: 'webhook',
+    triggerConfig: {},
+    enabled: true,
+    graph: { version: 2, triggerUi: { x: 140, y: 240 }, nodes: [], edges: [] },
+  });
+  document.getElementById('new-scenario-btn').addEventListener('click', createNew);
+
+  // Editor top pills
+  document.getElementById('editor-back-btn').addEventListener('click', async () => {
+    await Promise.all([loadOverview(), loadFlows()]);
+    switchView('scenarios');
+  });
+  document.getElementById('editor-name-input').addEventListener('input', ev => {
+    if (!state.draftFlow) return;
+    state.draftFlow.name = ev.target.value;
+    setDirty(true);
+  });
+  document.getElementById('editor-settings-btn').addEventListener('click', () => {
+    state.selection = { kind: 'trigger', id: 'trigger' };
+    renderEditorCanvas();
+    renderInspectorDrawer();
+  });
+  document.getElementById('editor-trigger-chip').addEventListener('click', () => {
+    state.selection = { kind: 'trigger', id: 'trigger' };
+    renderEditorCanvas();
+    renderInspectorDrawer();
+  });
+  document.getElementById('editor-payload-btn').addEventListener('click', () => {
+    state.selection = { kind: 'trigger', id: 'trigger' };
+    renderEditorCanvas();
+    renderInspectorDrawer();
+  });
+  document.getElementById('editor-active-switch').addEventListener('change', async ev => {
     if (!state.draftFlow?.id) return;
     try {
-      const res = await api(`/api/flows/${encodeURIComponent(state.draftFlow.id)}/toggle`, { method: 'POST', body: JSON.stringify({ enabled: !state.draftFlow.enabled }) });
+      const res = await api(`/api/flows/${encodeURIComponent(state.draftFlow.id)}/toggle`, {
+        method: 'POST',
+        body: JSON.stringify({ enabled: ev.target.checked }),
+      });
       state.draftFlow.enabled = res.enabled;
+      document.getElementById('editor-active-label').textContent = res.enabled ? 'Bật' : 'Tắt';
       toast(res.enabled ? 'Đã bật quy trình.' : 'Đã tạm tắt quy trình.');
       await Promise.all([loadOverview(), loadFlows()]);
-      renderCanvas();
-    } catch (err) { toast(err.message); }
+    } catch (err) {
+      ev.target.checked = !ev.target.checked;
+      toast(err.message);
+    }
   });
-  document.getElementById('test-flow-btn').addEventListener('click', async () => {
-    if (!state.draftFlow?.id) { toast('Hãy bấm Lưu quy trình trước khi chạy thử.'); return; }
+  document.getElementById('editor-delete-btn').addEventListener('click', async () => {
+    if (!state.draftFlow?.id) return;
+    if (!window.confirm(`Xóa quy trình "${state.draftFlow.name}" cùng toàn bộ lịch sử chạy?`)) return;
+    await api(`/api/flows/${encodeURIComponent(state.draftFlow.id)}`, { method: 'DELETE' });
+    state.draftFlow = null;
+    state.selectedFlowId = null;
+    toast('Đã xóa quy trình.');
+    await Promise.all([loadOverview(), loadFlows()]);
+    switchView('scenarios');
+  });
+
+  // Canvas & Find popover
+  document.getElementById('editor-viewport').addEventListener('click', ev => {
+    if (ev.target.id === 'editor-viewport' || ev.target.id === 'editor-stage') {
+      state.selection = null;
+      document.getElementById('find-popover').hidden = true;
+      renderEditorCanvas();
+      renderInspectorDrawer();
+    }
+  });
+  document.getElementById('editor-find-btn').addEventListener('click', () => {
+    const pop = document.getElementById('find-popover');
+    pop.hidden = !pop.hidden;
+    if (!pop.hidden) {
+      const inp = document.getElementById('find-module-input');
+      inp.value = '';
+      renderFindResults('');
+      inp.focus();
+    }
+  });
+  const renderFindResults = q => {
+    const host = document.getElementById('find-module-results');
+    const nodes = state.draftFlow?.graph?.nodes || [];
+    const hits = nodes.filter(n => !q || `${n.name} ${n.id} ${n.type}`.toLowerCase().includes(q.toLowerCase()));
+    if (!hits.length) { host.replaceChildren(el('small', 'muted', 'Không có module nào khớp.')); return; }
+    host.replaceChildren(...hits.map(n => {
+      const app = appOfType(n.type);
+      const b = el('button', 'find-item'); b.type = 'button';
+      const dot = el('span', 'mini-app-dot'); dot.style.background = app.color; dot.append(makeIcon(app.icon, 13));
+      b.append(dot, el('span', '', `${n.name} (${n.id})`));
+      b.addEventListener('click', () => {
+        state.selection = { kind: 'node', id: n.id };
+        document.getElementById('find-popover').hidden = true;
+        renderEditorCanvas();
+        renderInspectorDrawer();
+      });
+      return b;
+    }));
+  };
+  document.getElementById('find-module-input').addEventListener('input', ev => renderFindResults(ev.target.value));
+
+  // Bottom dock
+  document.getElementById('editor-save-btn').addEventListener('click', saveCurrentFlow);
+  document.getElementById('editor-run-btn').addEventListener('click', async () => {
+    if (!state.draftFlow?.id) { toast('Hãy bấm Lưu trước khi chạy thử.'); return; }
     let payload = {};
     try { payload = JSON.parse(state.testPayloadText || '{}'); } catch { toast('Test Payload không phải JSON hợp lệ.'); return; }
     try {
       await saveCurrentFlow();
-      const res = await api(`/api/flows/${encodeURIComponent(state.draftFlow.id)}/test`, { method: 'POST', body: JSON.stringify({ payload }) });
+      const res = await api(`/api/flows/${encodeURIComponent(state.draftFlow.id)}/test`, {
+        method: 'POST',
+        body: JSON.stringify({ payload }),
+      });
       state.lastTestResult = res;
       toast(res.ok ? `Chạy thử: ${res.status} (${res.durationMs} ms)` : `Chạy thử lỗi: ${res.errorMessage}`);
       await Promise.all([loadOverview(), loadFlows()]);
-      renderCanvas();
-      renderInspector();
+      renderEditorCanvas();
+      if (state.selection) renderInspectorDrawer();
     } catch (err) { toast(err.message); }
   });
-  document.getElementById('delete-flow-btn').addEventListener('click', async () => {
+  document.getElementById('zoom-in-btn').addEventListener('click', () => { state.zoom = Math.min(1.5, +(state.zoom + 0.1).toFixed(1)); renderEditorCanvas(); });
+  document.getElementById('zoom-out-btn').addEventListener('click', () => { state.zoom = Math.max(0.5, +(state.zoom - 0.1).toFixed(1)); renderEditorCanvas(); });
+  document.getElementById('auto-layout-btn').addEventListener('click', autoLayoutGraph);
+  document.getElementById('editor-runs-btn').addEventListener('click', () => {
     if (!state.draftFlow?.id) return;
-    if (!window.confirm(`Xóa quy trình "${state.draftFlow.name}" cùng toàn bộ lịch sử chạy?`)) return;
-    await api(`/api/flows/${encodeURIComponent(state.draftFlow.id)}`, { method: 'DELETE' });
-    state.selectedFlowId = null;
-    state.draftFlow = null;
-    state.lastTestResult = null;
-    toast('Đã xóa quy trình.');
-    await Promise.all([loadOverview(), loadFlows()]);
-    renderCanvas();
-    renderInspector();
+    state.runsFlowFilter = state.draftFlow.id;
+    switchView('runs');
+  });
+  document.getElementById('dock-add-btn').addEventListener('click', () => {
+    const src = state.selection?.kind === 'node' ? state.selection.id : null;
+    openAppPicker(src);
+  });
+  document.getElementById('big-start-plus-btn').addEventListener('click', () => openAppPicker('trigger'));
+
+  // Picker controls
+  document.getElementById('picker-backdrop').addEventListener('click', closeAppPicker);
+  document.getElementById('picker-search').addEventListener('input', ev => {
+    state.picker.search = ev.target.value;
+    renderAppPicker();
+  });
+  document.addEventListener('keydown', ev => {
+    if (ev.key === 'Escape') {
+      if (state.picker.open) closeAppPicker();
+      else if (state.activeView === 'editor' && state.selection) {
+        state.selection = null;
+        renderEditorCanvas();
+        renderInspectorDrawer();
+      }
+    }
+  });
+  document.getElementById('inspector-close-btn').addEventListener('click', () => {
+    state.selection = null;
+    renderEditorCanvas();
+    renderInspectorDrawer();
   });
 
-  document.getElementById('new-flow-btn').addEventListener('click', () => {
-    state.selectedFlowId = null;
-    state.lastWebhookToken = '';
-    state.lastTestResult = null;
-    state.draftFlow = {
-      name: 'Quy trình mới',
-      description: '',
-      triggerType: 'webhook',
-      enabled: true,
-      graph: { version: 2, triggerUi: { x: 60, y: 190 }, nodes: [], edges: [] },
-    };
-    state.selection = { kind: 'trigger', id: 'trigger' };
-    renderFlowList();
-    renderCanvas();
-    renderInspector();
-  });
-
-  document.getElementById('refresh-runs-btn').addEventListener('click', loadRuns);
+  // Other views
+  document.getElementById('refresh-webhooks-btn').addEventListener('click', async () => { await loadFlows(); renderWebhooksView(); });
   document.getElementById('refresh-ds-btn').addEventListener('click', loadDatastore);
-  document.getElementById('ds-form').addEventListener('submit', async event => {
-    event.preventDefault();
-    const form = event.currentTarget;
+  document.getElementById('refresh-runs-btn').addEventListener('click', loadRuns);
+  document.getElementById('clear-runs-filter-btn').addEventListener('click', () => { state.runsFlowFilter = ''; loadRuns(); });
+  document.getElementById('refresh-overview-btn').addEventListener('click', async () => { await loadOverview(); renderOverviewView(); });
+
+  document.getElementById('ds-form').addEventListener('submit', async ev => {
+    ev.preventDefault();
+    const form = ev.currentTarget;
     let val = form.value.value;
     try { val = JSON.parse(val); } catch { /* keep as string */ }
     try {
@@ -1227,6 +1861,7 @@ function bindEvents() {
       await loadDatastore();
     } catch (err) { toast(err.message); }
   });
+
   const connKindSel = document.getElementById('conn-kind-select');
   const syncConnFields = () => {
     const kind = connKindSel?.value || 'teams';
@@ -1242,13 +1877,12 @@ function bindEvents() {
     document.getElementById('conn-field-pem').hidden = !isSheets;
     document.getElementById('conn-field-sheet').hidden = !isSheets;
   };
-  if (connKindSel) {
-    connKindSel.addEventListener('change', syncConnFields);
-    syncConnFields();
-  }
-  document.getElementById('conn-form').addEventListener('submit', async event => {
-    event.preventDefault();
-    const form = event.currentTarget;
+  connKindSel.addEventListener('change', syncConnFields);
+  syncConnFields();
+
+  document.getElementById('conn-form').addEventListener('submit', async ev => {
+    ev.preventDefault();
+    const form = ev.currentTarget;
     try {
       await api('/api/connections', {
         method: 'POST',
@@ -1271,6 +1905,7 @@ function bindEvents() {
       await Promise.all([loadConnections(), loadOverview()]);
     } catch (err) { toast(err.message); }
   });
+
   document.getElementById('logout-btn').addEventListener('click', async () => {
     await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
     window.location.reload();
@@ -1278,6 +1913,7 @@ function bindEvents() {
 }
 
 (async function init() {
+  hydrateStaticIcons();
   bindEvents();
   try { state.me = await api('/api/auth/me'); } catch { state.me = { authenticated: false, canEdit: false }; }
   if (!state.me?.authenticated) {
@@ -1285,49 +1921,23 @@ function bindEvents() {
     return;
   }
   document.getElementById('view-login').hidden = true;
-  document.getElementById('sso-login-btn').hidden = true;
-  document.getElementById('main-nav').hidden = false;
-  document.getElementById('user-box').hidden = false;
-  document.getElementById('user-name').textContent = state.me.name || state.me.email;
   document.getElementById('app-shell').hidden = false;
+  const displayName = state.me.name || state.me.email || 'U';
+  const av = document.getElementById('rail-avatar');
+  av.textContent = displayName.trim().slice(0, 1).toUpperCase();
+  av.title = `${displayName} (${state.me.email || ''})`;
 
   if (state.me.canEdit) {
-    document.getElementById('new-flow-btn').hidden = false;
-    document.getElementById('conn-form').hidden = false;
-    document.getElementById('ds-form').hidden = false;
-    try {
-      const tpl = await api('/api/templates');
-      state.templates = tpl.templates || [];
-      if (state.templates.length) {
-        document.getElementById('template-picker').hidden = false;
-        document.getElementById('template-list').replaceChildren(...state.templates.map(t => {
-          const b = el('button', 'template-btn');
-          b.type = 'button';
-          b.append(el('strong', '', t.name), el('small', '', t.description));
-          b.addEventListener('click', () => {
-            state.selectedFlowId = null;
-            state.lastWebhookToken = '';
-            state.lastTestResult = null;
-            state.draftFlow = {
-              name: t.name,
-              description: t.description,
-              triggerType: t.triggerType,
-              triggerConfig: structuredClone(t.triggerConfig || {}),
-              enabled: true,
-              graph: structuredClone(t.graph),
-            };
-            state.selection = { kind: 'trigger', id: 'trigger' };
-            renderFlowList();
-            renderCanvas();
-            renderInspector();
-          });
-          return b;
-        }));
-      }
-    } catch { /* ignore */ }
+    document.getElementById('new-scenario-btn').hidden = false;
+    document.getElementById('conn-form-card').hidden = false;
+    document.getElementById('ds-form-card').hidden = false;
   }
 
+  try {
+    const tpl = await api('/api/templates');
+    state.templates = tpl.templates || [];
+  } catch { state.templates = []; }
+
   await Promise.all([loadOverview(), loadFlows(), loadConnections()]);
-  renderCanvas();
-  renderInspector();
+  switchView('scenarios');
 })();

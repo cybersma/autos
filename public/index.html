@@ -4,178 +4,317 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>CyberSMA Autos — Tự động hóa quy trình</title>
-  <link rel="stylesheet" href="app.css?v=3">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
+  <link rel="stylesheet" href="app.css?v=4">
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">
-      <div class="brand-mark">A</div>
-      <div>
-        <strong>CyberSMA Autos</strong>
-        <small id="workspace-badge">Tự động hóa quy trình</small>
+  <!-- Unauthenticated SSO Login View -->
+  <div id="view-login" class="login-screen" hidden>
+    <div class="login-card">
+      <div class="login-brand">
+        <div class="rail-logo">A</div>
+        <div>
+          <strong>CyberSMA Autos</strong>
+          <small>Tự động hóa quy trình kiểu Make.com</small>
+        </div>
       </div>
+      <h1>Xây dựng luồng tự động hóa kéo-thả cho toàn đội ngũ.</h1>
+      <p class="muted">15 nhóm ứng dụng, 24 module tích hợp sẵn: Flow Control, Google Sheets, CyberSMA Desk/Docs/IT Asset, Email M365, Teams/Slack/Telegram, HTML Extractor, RSS, DNS/HTTP Probe, Crypto HMAC &amp; AI (Workers AI / Gemini / OpenAI).</p>
+      <div class="login-stats">
+        <div><strong>20</strong><span>Quy trình đang bật</span></div>
+        <div><strong>Không giới hạn</strong><span>Module / quy trình</span></div>
+        <div><strong>1.000 / ngày</strong><span>Lượt chạy &amp; log 7 ngày</span></div>
+      </div>
+      <a class="btn-primary btn-lg" href="/__autos_access">Đăng nhập bằng CyberSMA SSO</a>
     </div>
-    <nav class="top-nav" id="main-nav" hidden>
-      <button type="button" class="tab-btn is-active" data-tab="flows">Quy trình</button>
-      <button type="button" class="tab-btn" data-tab="datastore">Kho biến</button>
-      <button type="button" class="tab-btn" data-tab="connections">Kết nối</button>
-      <button type="button" class="tab-btn" data-tab="runs">Nhật ký chạy</button>
-    </nav>
-    <div class="top-auth">
-      <a class="btn-primary btn-sm" id="sso-login-btn" href="/__autos_access">Đăng nhập CyberSMA SSO</a>
-      <div id="user-box" class="user-box" hidden>
-        <span id="user-name">User</span>
-        <button type="button" class="btn-ghost btn-sm" id="logout-btn">Đăng xuất</button>
+  </div>
+
+  <!-- Authenticated Make.com-style Studio Shell -->
+  <div id="app-shell" class="studio-shell" hidden>
+    <!-- 68px Left Rail (CyberSMA Orange Accent replacing Make Purple) -->
+    <aside class="left-rail" aria-label="Điều hướng chính">
+      <button type="button" class="rail-brand" id="rail-home-btn" title="CyberSMA Autos">
+        <span class="rail-logo">A</span>
+      </button>
+
+      <nav class="rail-nav" id="rail-nav">
+        <button type="button" class="rail-item is-active" data-view="scenarios" title="Quy trình (Scenarios)">
+          <span class="rail-icon" data-icon="scenarios"></span>
+          <span>Quy trình</span>
+        </button>
+        <button type="button" class="rail-item" data-view="templates" title="Thư viện mẫu">
+          <span class="rail-icon" data-icon="templates"></span>
+          <span>Mẫu</span>
+        </button>
+        <button type="button" class="rail-item" data-view="connections" title="Kết nối & API Keys">
+          <span class="rail-icon" data-icon="connections"></span>
+          <span>Kết nối</span>
+        </button>
+        <button type="button" class="rail-item" data-view="webhooks" title="Incoming Webhooks">
+          <span class="rail-icon" data-icon="webhooks"></span>
+          <span>Webhooks</span>
+        </button>
+        <button type="button" class="rail-item" data-view="datastore" title="Kho biến (Data Store)">
+          <span class="rail-icon" data-icon="datastore"></span>
+          <span>Kho biến</span>
+        </button>
+        <button type="button" class="rail-item" data-view="runs" title="Nhật ký chạy">
+          <span class="rail-icon" data-icon="runs"></span>
+          <span>Nhật ký</span>
+        </button>
+        <button type="button" class="rail-item" data-view="overview" title="Tổng quan hạn mức">
+          <span class="rail-icon" data-icon="overview"></span>
+          <span>Tổng quan</span>
+        </button>
+      </nav>
+
+      <div class="rail-footer">
+        <div class="rail-avatar" id="rail-avatar" title="">U</div>
+        <button type="button" class="rail-item rail-logout" id="logout-btn" title="Đăng xuất">
+          <span class="rail-icon" data-icon="logout"></span>
+          <span>Thoát</span>
+        </button>
       </div>
-    </div>
-  </header>
+    </aside>
 
-  <main class="container">
-    <!-- Login Screen -->
-    <section id="view-login" class="card narrow">
-      <h1>CyberSMA Autos</h1>
-      <p class="muted">Trình dựng quy trình kéo-thả kiểu Make.com, 100% tiếng Việt: 24 loại node — Schedule Cron, Event Desk/Pulse/IT Asset, Docs Search, Teams/Slack/Telegram, HTML Extractor, RSS, DNS/HTTP Probe, Format Bảng HTML/CSV, Crypto HMAC, Google Sheets &amp; Workers AI / Gemini / OpenAI.</p>
-      <div class="feature-grid">
-        <div class="feature-item"><strong>20 quy trình</strong><span>Đang bật đồng thời / workspace</span></div>
-        <div class="feature-item"><strong>Không giới hạn</strong><span>Số node &amp; nhánh mỗi quy trình</span></div>
-        <div class="feature-item"><strong>1.000 lượt / ngày</strong><span>Lịch sử chạy lưu tự động 7 ngày</span></div>
-      </div>
-      <a class="btn-primary" href="/__autos_access">Đăng nhập bằng CyberSMA SSO</a>
-    </section>
-
-    <!-- Authenticated App -->
-    <div id="app-shell" hidden>
-      <div class="metrics" id="overview-metrics"></div>
-
-      <!-- Flows Visual Builder Tab -->
-      <section id="tab-flows" class="builder-shell">
-        <aside class="card builder-sidebar">
-          <div class="panel-head">
-            <h2>Quy trình</h2>
-            <button type="button" class="btn-primary btn-sm" id="new-flow-btn" hidden>+ Mới</button>
+    <!-- Main Workspace Area -->
+    <main class="studio-main">
+      <!-- View 1: Scenarios List -->
+      <section id="view-scenarios" class="page-view">
+        <div class="page-head">
+          <div>
+            <h1>Quy trình (Scenarios)</h1>
+            <p class="muted" id="scenarios-subtitle">Quản lý các luồng tự động hóa trong workspace.</p>
           </div>
-          <details id="template-picker" class="template-box" hidden>
-            <summary><strong>Mẫu tạo nhanh (12 mẫu)</strong></summary>
-            <div id="template-list" class="template-list"></div>
-          </details>
-          <div id="flow-list" class="flow-list"></div>
-        </aside>
-
-        <div class="card canvas-card">
-          <div class="canvas-toolbar">
-            <div class="inline-row">
-              <strong id="canvas-flow-title">Chọn hoặc tạo quy trình</strong>
-              <span id="canvas-flow-badges" class="badges"></span>
-            </div>
-            <div class="inline-row" id="canvas-controls" hidden>
-              <button type="button" class="btn-ghost btn-sm" id="zoom-out-btn" title="Thu nhỏ">-</button>
-              <span id="zoom-label" class="zoom-label">100%</span>
-              <button type="button" class="btn-ghost btn-sm" id="zoom-in-btn" title="Phóng to">+</button>
-              <button type="button" class="btn-ghost btn-sm" id="auto-layout-btn">Sắp xếp gọn</button>
-              <select id="add-node-type" class="compact-select" aria-label="Chọn loại node"></select>
-              <button type="button" class="btn-ghost btn-sm" id="add-node-btn">+ Thêm Node</button>
-              <button type="button" class="btn-info btn-sm" id="test-flow-btn">Chạy thử</button>
-              <button type="button" class="btn-ghost btn-sm" id="toggle-flow-btn">Bật/Tắt</button>
-              <button type="button" class="btn-primary btn-sm" id="save-flow-btn">Lưu</button>
-              <button type="button" class="btn-danger btn-sm" id="delete-flow-btn">Xóa</button>
-            </div>
+          <div class="inline-row">
+            <input id="scenario-search" class="search-input" type="search" placeholder="Tìm quy trình...">
+            <button type="button" class="btn-ghost" id="go-templates-btn">Dùng mẫu</button>
+            <button type="button" class="btn-primary" id="new-scenario-btn" hidden>+ Tạo quy trình</button>
           </div>
+        </div>
+        <div class="mini-metrics" id="scenarios-metrics"></div>
+        <div id="scenario-list" class="scenario-grid"></div>
+      </section>
 
-          <div class="canvas-viewport" id="canvas-viewport">
-            <div class="canvas-stage" id="canvas-stage">
-              <svg id="canvas-edges" class="canvas-edges" width="2200" height="1200"></svg>
-              <div id="canvas-edge-pills" class="canvas-edge-pills"></div>
-              <div id="canvas-nodes" class="canvas-nodes"></div>
-            </div>
-            <div id="canvas-empty" class="canvas-empty">
-              Chọn một quy trình bên trái hoặc bấm <strong>+ Mới</strong> để mở Visual Canvas kéo-thả kiểu Make.
-            </div>
+      <!-- View 2: Fullscreen Make.com-style Scenario Editor -->
+      <section id="view-editor" class="editor-view" hidden>
+        <!-- Floating Top-Left Pill: Back + Inline Title + Settings -->
+        <div class="floating-pill top-left">
+          <button type="button" class="icon-btn" id="editor-back-btn" title="Quay lại danh sách quy trình"></button>
+          <input id="editor-name-input" class="inline-title-input" type="text" placeholder="Quy trình mới" maxlength="140">
+          <span id="editor-code-badge" class="code-badge" hidden></span>
+          <span id="editor-dirty-dot" class="dirty-dot" title="Có thay đổi chưa lưu" hidden></span>
+          <button type="button" class="icon-btn" id="editor-settings-btn" title="Cài đặt Trigger &amp; Quy trình"></button>
+        </div>
+
+        <!-- Floating Top-Right Pill: Search + Schedule/Trigger + Active Toggle + Delete -->
+        <div class="floating-pill top-right">
+          <button type="button" class="icon-btn" id="editor-find-btn" title="Tìm module trên canvas"></button>
+          <button type="button" class="trigger-chip" id="editor-trigger-chip" title="Cấu hình Trigger / Lịch chạy">
+            <span class="trigger-chip-icon" id="editor-trigger-chip-icon"></span>
+            <span id="editor-trigger-chip-label">Webhook</span>
+          </button>
+          <label class="switch-wrap" id="editor-toggle-wrap" title="Bật / Tắt quy trình">
+            <input type="checkbox" id="editor-active-switch">
+            <span class="switch-track"><span class="switch-thumb"></span></span>
+            <span class="switch-label" id="editor-active-label">Tắt</span>
+          </label>
+          <button type="button" class="icon-btn danger" id="editor-delete-btn" title="Xóa quy trình"></button>
+        </div>
+
+        <!-- Dot-Grid Infinite Canvas Viewport -->
+        <div class="editor-viewport" id="editor-viewport">
+          <div class="editor-stage" id="editor-stage">
+            <svg id="canvas-edges" class="canvas-edges" width="2600" height="1500"></svg>
+            <div id="canvas-edge-pills" class="canvas-edge-pills"></div>
+            <div id="canvas-nodes" class="canvas-nodes"></div>
           </div>
 
-          <div class="canvas-legend">
-            <span class="legend-dot trigger"></span> Trigger
-            <span class="legend-dot cyber"></span> CyberSMA
-            <span class="legend-dot flow"></span> Điều phối
-            <span class="legend-dot data"></span> Dữ liệu / Net / Crypto
-            <span class="legend-dot ai"></span> AI
-            <span class="legend-dot ext"></span> Kết nối ngoài
-            <small class="muted" style="margin:0 0 0 auto">Kéo bubble · Bấm <b>+</b> nối nhánh · Bấm nhãn giữa dây đặt Filter</small>
+          <!-- Make-style Giant Centered + Start Button (when scenario has no modules) -->
+          <div id="editor-start-empty" class="start-empty" hidden>
+            <button type="button" class="big-start-plus" id="big-start-plus-btn" title="Chọn module đầu tiên">
+              <span class="big-start-ring"></span>
+              <span class="big-start-symbol" id="big-start-symbol"></span>
+            </button>
+            <p class="start-hint">Bấm <strong>+</strong> để thêm ứng dụng &amp; module đầu tiên</p>
           </div>
         </div>
 
-        <aside class="card inspector-card" id="inspector-card">
-          <h3>Cấu hình</h3>
-          <p class="muted">Bấm vào một Node, Trigger hoặc nhãn giữa dây nối trên Canvas để cấu hình chi tiết.</p>
+        <!-- Floating Bottom Dock Toolbar (Make.com style) -->
+        <div class="bottom-dock" id="bottom-dock">
+          <button type="button" class="dock-run-btn" id="editor-run-btn" title="Chạy thử quy trình ngay">
+            <span id="dock-run-icon"></span>
+            <span>Chạy thử</span>
+          </button>
+          <button type="button" class="icon-btn" id="editor-payload-btn" title="Sửa dữ liệu chạy thử (Test Payload JSON)"></button>
+          <span class="dock-sep"></span>
+          <button type="button" class="dock-save-btn" id="editor-save-btn" title="Lưu quy trình">
+            <span id="dock-save-icon"></span>
+            <span>Lưu</span>
+          </button>
+          <span class="dock-sep"></span>
+          <button type="button" class="icon-btn" id="zoom-out-btn" title="Thu nhỏ"></button>
+          <span id="zoom-label" class="zoom-label">100%</span>
+          <button type="button" class="icon-btn" id="zoom-in-btn" title="Phóng to"></button>
+          <button type="button" class="icon-btn" id="auto-layout-btn" title="Tự động sắp xếp gọn (Auto-align)"></button>
+          <button type="button" class="icon-btn" id="editor-runs-btn" title="Lịch sử chạy của quy trình này"></button>
+          <span class="dock-sep"></span>
+          <button type="button" class="dock-plus-btn" id="dock-add-btn" title="Mở thư viện Ứng dụng &amp; Module"></button>
+        </div>
+
+        <!-- Quick Find Module Popover -->
+        <div id="find-popover" class="find-popover" hidden>
+          <input id="find-module-input" type="search" placeholder="Tìm module trên canvas...">
+          <div id="find-module-results" class="find-results"></div>
+        </div>
+
+        <!-- 3-Column Make.com-style App & Module Picker Popover -->
+        <div id="picker-backdrop" class="picker-backdrop" hidden></div>
+        <div id="app-picker" class="app-picker" role="dialog" aria-label="Chọn ứng dụng và module" hidden>
+          <div class="picker-cats" id="picker-cats"></div>
+          <div class="picker-center">
+            <div class="picker-search-wrap">
+              <input id="picker-search" type="search" placeholder="Tìm ứng dụng hoặc module...">
+            </div>
+            <div id="picker-header" class="picker-header"></div>
+            <div id="picker-list" class="picker-list"></div>
+          </div>
+          <div class="picker-quick" id="picker-quick" title="Truy cập nhanh"></div>
+        </div>
+
+        <!-- Floating Inspector Drawer (Right Side — opens when selecting module / trigger / edge) -->
+        <aside id="inspector-drawer" class="inspector-drawer" hidden>
+          <div class="inspector-head" id="inspector-head">
+            <div class="inspector-head-title">
+              <span class="inspector-app-dot" id="inspector-app-dot"></span>
+              <div>
+                <strong id="inspector-title">Cấu hình</strong>
+                <small id="inspector-subtitle"></small>
+              </div>
+            </div>
+            <button type="button" class="icon-btn" id="inspector-close-btn" title="Đóng bảng cấu hình"></button>
+          </div>
+          <div id="inspector-body" class="inspector-body"></div>
         </aside>
       </section>
 
-      <!-- Data Store Tab -->
-      <section id="tab-datastore" class="card" hidden>
-        <div class="panel-head">
+      <!-- View 3: Templates Gallery -->
+      <section id="view-templates" class="page-view" hidden>
+        <div class="page-head">
           <div>
-            <h2>Kho biến (Data Store)</h2>
-            <p class="muted">Bộ nhớ key/value bền vững dùng chung giữa các lần chạy (chống spam cảnh báo, bộ đếm, ánh xạ ID). Tối đa 500 khóa / workspace.</p>
+            <h1>Thư viện mẫu (12 mẫu)</h1>
+            <p class="muted">Chọn một mẫu có sẵn để mở ngay trong trình chỉnh sửa kéo-thả.</p>
           </div>
-          <button type="button" class="btn-ghost btn-sm" id="refresh-ds-btn">Làm mới</button>
+          <div class="inline-row" id="template-filters"></div>
         </div>
-        <form id="ds-form" class="conn-form" hidden>
-          <input name="key" placeholder="Khóa (vd: alert:vpn)" required maxlength="160">
-          <input name="value" placeholder="Giá trị (chuỗi hoặc JSON)" required>
-          <input name="ttlSeconds" type="number" min="0" placeholder="TTL giây (0 = không hết hạn)">
-          <button type="submit" class="btn-primary btn-sm">Lưu khóa</button>
-        </form>
-        <div id="ds-list" class="list-stack"></div>
+        <div id="template-grid" class="template-grid"></div>
       </section>
 
-      <!-- Connections Tab -->
-      <section id="tab-connections" class="card" hidden>
-        <div class="panel-head">
+      <!-- View 4: Connections / Credentials -->
+      <section id="view-connections" class="page-view" hidden>
+        <div class="page-head">
           <div>
-            <h2>Kết nối bảo mật (AES-256-GCM)</h2>
-            <p class="muted">Lưu Webhook Teams/Slack/Discord/Telegram, Google Sheets Service Account hoặc API Key AI (Gemini/OpenAI) dạng mã hóa. Bí mật không bao giờ hiển thị lại.</p>
+            <h1>Kết nối (Credentials)</h1>
+            <p class="muted">Lưu Webhook Teams/Slack/Discord/Telegram, Google Sheets Service Account hoặc API Key AI (Gemini/OpenAI) mã hóa AES-256-GCM.</p>
           </div>
         </div>
-        <form id="conn-form" class="conn-form" hidden>
-          <input name="name" placeholder="Tên kết nối (vd: Teams kênh IT)" required maxlength="120">
-          <select name="kind" id="conn-kind-select">
-            <option value="teams">Microsoft Teams Webhook</option>
-            <option value="slack">Slack Webhook</option>
-            <option value="discord">Discord Webhook</option>
-            <option value="telegram">Telegram Bot API</option>
-            <option value="n8n">n8n Webhook</option>
-            <option value="http">HTTP / REST API</option>
-            <option value="google_sheets">Google Sheets (Service Account)</option>
-            <option value="ai_gemini">AI · Google Gemini (BYOK)</option>
-            <option value="ai_openai">AI · OpenAI / Tương thích (BYOK)</option>
-          </select>
-          <input name="url" id="conn-field-url" type="url" placeholder="https://...">
-          <input name="bearerToken" id="conn-field-token" type="password" placeholder="Bearer Token / Secret (tùy chọn)">
-          <input name="chatId" id="conn-field-chat" placeholder="Telegram Chat ID" hidden>
-          <input name="apiKey" id="conn-field-apikey" type="password" placeholder="API Key (Gemini / OpenAI)" hidden>
-          <input name="model" id="conn-field-model" placeholder="Model (vd: gemini-2.0-flash / gpt-4o-mini)" hidden>
-          <input name="clientEmail" id="conn-field-email" placeholder="Service Account Email" hidden>
-          <textarea name="privateKeyPem" id="conn-field-pem" class="mono" rows="2" placeholder="-----BEGIN PRIVATE KEY-----..." hidden></textarea>
-          <input name="spreadsheetId" id="conn-field-sheet" placeholder="Spreadsheet ID mặc định (tùy chọn)" hidden>
-          <button type="submit" class="btn-primary btn-sm">Lưu kết nối</button>
-        </form>
+        <div class="panel-card" id="conn-form-card" hidden>
+          <form id="conn-form" class="conn-form">
+            <input name="name" placeholder="Tên kết nối (vd: Teams kênh IT)" required maxlength="120">
+            <select name="kind" id="conn-kind-select">
+              <option value="teams">Microsoft Teams Webhook</option>
+              <option value="slack">Slack Webhook</option>
+              <option value="discord">Discord Webhook</option>
+              <option value="telegram">Telegram Bot API</option>
+              <option value="n8n">n8n Webhook</option>
+              <option value="http">HTTP / REST API</option>
+              <option value="google_sheets">Google Sheets (Service Account)</option>
+              <option value="ai_gemini">AI · Google Gemini (BYOK)</option>
+              <option value="ai_openai">AI · OpenAI / Tương thích (BYOK)</option>
+            </select>
+            <input name="url" id="conn-field-url" type="url" placeholder="https://...">
+            <input name="bearerToken" id="conn-field-token" type="password" placeholder="Bearer Token / Secret (tùy chọn)">
+            <input name="chatId" id="conn-field-chat" placeholder="Telegram Chat ID" hidden>
+            <input name="apiKey" id="conn-field-apikey" type="password" placeholder="API Key (Gemini / OpenAI)" hidden>
+            <input name="model" id="conn-field-model" placeholder="Model (vd: gemini-2.0-flash / gpt-4o-mini)" hidden>
+            <input name="clientEmail" id="conn-field-email" placeholder="Service Account Email" hidden>
+            <textarea name="privateKeyPem" id="conn-field-pem" class="mono" rows="2" placeholder="-----BEGIN PRIVATE KEY-----..." hidden></textarea>
+            <input name="spreadsheetId" id="conn-field-sheet" placeholder="Spreadsheet ID mặc định (tùy chọn)" hidden>
+            <button type="submit" class="btn-primary">Lưu kết nối</button>
+          </form>
+        </div>
         <div id="conn-list" class="list-stack"></div>
       </section>
 
-      <!-- Runs Tab -->
-      <section id="tab-runs" class="card" hidden>
-        <div class="panel-head">
+      <!-- View 5: Webhooks Directory -->
+      <section id="view-webhooks" class="page-view" hidden>
+        <div class="page-head">
           <div>
-            <h2>Nhật ký chạy (7 ngày gần nhất)</h2>
-            <p class="muted">Hiển thị tối đa 100 lượt chạy gần nhất và chi tiết từng node thực thi.</p>
+            <h1>Incoming Webhooks</h1>
+            <p class="muted">Danh sách endpoint nhận dữ liệu trực tiếp cho các quy trình dùng Trigger Webhook.</p>
           </div>
-          <button type="button" class="btn-ghost btn-sm" id="refresh-runs-btn">Làm mới</button>
+          <button type="button" class="btn-ghost" id="refresh-webhooks-btn">Làm mới</button>
+        </div>
+        <div id="webhooks-list" class="list-stack"></div>
+      </section>
+
+      <!-- View 6: Data Store -->
+      <section id="view-datastore" class="page-view" hidden>
+        <div class="page-head">
+          <div>
+            <h1>Kho biến (Data Store)</h1>
+            <p class="muted">Bộ nhớ key/value bền vững dùng chung giữa các lần chạy (chống trùng, bộ đếm, ánh xạ ID). Tối đa 500 khóa / workspace.</p>
+          </div>
+          <button type="button" class="btn-ghost" id="refresh-ds-btn">Làm mới</button>
+        </div>
+        <div class="panel-card" id="ds-form-card" hidden>
+          <form id="ds-form" class="conn-form">
+            <input name="key" placeholder="Khóa (vd: alert:vpn)" required maxlength="160">
+            <input name="value" placeholder="Giá trị (chuỗi hoặc JSON)" required>
+            <input name="ttlSeconds" type="number" min="0" placeholder="TTL giây (0 = vĩnh viễn)">
+            <button type="submit" class="btn-primary">Lưu khóa</button>
+          </form>
+        </div>
+        <div id="ds-list" class="list-stack"></div>
+      </section>
+
+      <!-- View 7: Run Logs -->
+      <section id="view-runs" class="page-view" hidden>
+        <div class="page-head">
+          <div>
+            <h1>Nhật ký chạy (7 ngày)</h1>
+            <p class="muted" id="runs-subtitle">Hiển thị tối đa 100 lượt chạy gần nhất và kết quả từng module.</p>
+          </div>
+          <div class="inline-row">
+            <button type="button" class="btn-ghost" id="clear-runs-filter-btn" hidden>Hiện tất cả</button>
+            <button type="button" class="btn-ghost" id="refresh-runs-btn">Làm mới</button>
+          </div>
         </div>
         <div id="runs-list" class="list-stack"></div>
       </section>
-    </div>
-  </main>
+
+      <!-- View 8: Overview / Quotas -->
+      <section id="view-overview" class="page-view" hidden>
+        <div class="page-head">
+          <div>
+            <h1>Tổng quan workspace</h1>
+            <p class="muted" id="overview-workspace-label">Hạn mức &amp; trạng thái tài nguyên CyberSMA Autos.</p>
+          </div>
+          <button type="button" class="btn-ghost" id="refresh-overview-btn">Làm mới</button>
+        </div>
+        <div class="overview-cards" id="overview-metrics"></div>
+        <div class="panel-card">
+          <h3>Cấu trúc phân loại module kiểu Make.com</h3>
+          <p class="muted">Mở trình chỉnh sửa quy trình và bấm nút <strong>+</strong> để xem đầy đủ 15 nhóm ứng dụng (Hệ sinh thái CyberSMA, Flow Control, Tools &amp; Format, Data Store, Text Parser, Web/RSS/DNS, Crypto HMAC, Google Sheets, Chat Notify, AI).</p>
+          <div id="overview-apps-grid" class="overview-apps-grid"></div>
+        </div>
+      </section>
+    </main>
+  </div>
 
   <div id="toast" class="toast" hidden></div>
-  <script src="app.js?v=3" defer></script>
+  <script src="app.js?v=4" defer></script>
 </body>
 </html>
