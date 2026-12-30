@@ -212,13 +212,18 @@ export async function handleRequest(request, env, ctx) {
         return json(await setWorkspaceLifecycle(env.DB, workspaceId, String(body.action || 'resume'), String(body.workspaceSlug || '')));
       }
       if (path === '/api/integrations/portal/snapshot' && request.method === 'POST') {
-        return json(await exportWorkspaceSnapshot(env.DB, workspaceId));
+        return json(await exportWorkspaceSnapshot(env.DB, workspaceId, {
+          includeSecrets: Boolean(body.includeSecrets),
+          secret: env.AUTOS_SESSION_SECRET || '',
+        }));
       }
       if (path === '/api/integrations/portal/destroy' && request.method === 'POST') {
         return json(await destroyWorkspaceData(env.DB, workspaceId));
       }
       if (path === '/api/integrations/portal/restore' && request.method === 'POST') {
-        return json(await restoreWorkspaceSnapshot(env.DB, workspaceId, body.snapshot));
+        return json(await restoreWorkspaceSnapshot(env.DB, workspaceId, body.snapshot, {
+          secret: env.AUTOS_SESSION_SECRET || '',
+        }));
       }
     } catch (err) {
       return json({ error: err?.message || 'Portal operation failed' }, err?.status || 400);

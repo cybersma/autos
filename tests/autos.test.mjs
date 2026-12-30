@@ -1568,3 +1568,37 @@ test('BYOC_WORKSPACE_ID isolates sessions and SSO verification to the pinned wor
 
   await assert.rejects(() => verifyPlatformSsoToken('sso-raw', env), /BYOC/);
 });
+
+test('exportWorkspaceSnapshot(includeSecrets) and restoreWorkspaceSnapshot re-encrypt autos_connections under target secret', async () => {
+  const sourceDb = createMemoryD1();
+  const targetDb = createMemoryD1();
+  const secretA = 'hosted-secret-aaa-0123456789abcdef';
+  const secretB = 'byoc-secret-bbb-fedcba9876543210';
+  const nowSec = Math.floor(Date.now() / 1000);
+  const encA = await encryptJson({ accessToken: 'xoxb-migrated-slack-token' }, secretA);
+  sourceDb.__tables.get('autos_connections').push({
+    workspace_id: 'ws_mig',
+    id: 'conn_1',
+    name: 'Slack Ops',
+    kind: 'slack',
+    config_encrypted: encA.ciphertext,
+    config_iv: encA.iv,
+    created_at: nowSec,
+    updated_at: nowSec,
+  });
+
+  // Normal backup omits plaintext credentials
+  const normalSnap = await exportWorkspaceSnapshot(sourceDb, 'ws_mig');
+  assert.equal('config_plain' in normalSnap.snapshot.tables.autos_connections[0], false);
+
+  // Migration backup decrypts with secretA and restores re-encrypted under secretB
+  const migSnap = await exportWorkspaceSnapshot(sourceDb, 'ws_mig', { includeSecrets: true, secret: secretA });
+  assert.equal(migSnap.snapshot.tables.autos_connections[0].config_plain.accessToken, 'xoxb-migrated-slack-token');
+
+  const restored = await restoreWorkspaceSnapshot(targetDb, 'ws_mig', migSnap.snapshot, { secret: secretB });
+  assert.equal(restored.restoredCounts.autos_connections, 1);
+  const row = targetDb.__tables.get('autos_connections')[0];
+  assert.equal('config_plain' in row, false);
+  const decB = await decryptJson(row.config_encrypted, row.config_iv, secretB);
+  assert.equal(decB.accessToken, 'xoxb-migrated-slack-token');
+});
