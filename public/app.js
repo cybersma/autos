@@ -275,19 +275,42 @@ const state = {
   selection: null, // { kind: 'trigger' | 'node' | 'edge', id } | null
   lastWebhookToken: '',
   lastTestResult: null,
-  testPayloadText: JSON.stringify({
-    title: 'Server Web bị chậm',
-    message: 'Độ trễ vượt ngưỡng 3 giây',
-    severity: 'high',
-    items: ['Laptop-01', 'Laptop-02', 'Monitor-05'],
-    fullName: 'Nguyễn Văn A',
-    email: 'a@company.com',
-  }, null, 2),
+  latestRunPayload: null,
+  outputViewMode: 'tree',
+  kvModes: {},
   zoom: 1,
   lastFocusedInput: null,
   picker: { open: false, sourceId: null, category: 'all', selectedAppId: null, search: '' },
   starredApps: loadStarredApps(),
 };
+
+const TRIGGER_SAMPLE_PRESETS = {
+  webhook: { event: 'alert', title: 'Cảnh báo hệ thống', message: 'Nội dung chi tiết', severity: 'high' },
+  manual: { title: 'Chạy thử quy trình', message: 'Nội dung kiểm tra' },
+  schedule: { scheduledAt: '2026-12-29T08:00:00+07:00', mode: 'daily_at', localTime: '08:00' },
+  'desk.ticket.created': { ticketId: 'dk-1', ticketCode: 'DSK-2026-0001', title: 'Không vào được VPN', description: 'Lỗi kết nối từ sáng nay', category: 'network', priority: 'high', requesterName: 'Nguyễn Văn A', requesterEmail: 'a@company.com' },
+  'desk.sla.breached': { ticketId: 'dk-1', ticketCode: 'DSK-2026-0001', title: 'Ticket sắp quá hạn SLA', priority: 'urgent', requesterEmail: 'a@company.com' },
+  'pulse.monitor.down': { siteId: 'site-1', siteName: 'Portal chính', url: 'https://cybersma.org', status: 'down', detail: 'HTTP 502 Bad Gateway', at: '2026-12-29T08:00:00Z' },
+  'pulse.monitor.recovered': { siteId: 'site-1', siteName: 'Portal chính', url: 'https://cybersma.org', status: 'up', durationMs: 180000, at: '2026-12-29T08:03:00Z' },
+  'it_asset.ticket.created': { id: 'it-1', ticketCode: 'TCK-2026-0001', title: 'Cấp laptop mới', category: 'DEVICE', priority: 'MEDIUM', email: 'a@company.com' },
+};
+
+function getSamplePayloadForFlow(flow) {
+  const saved = flow?.triggerConfig?.samplePayload;
+  if (saved && typeof saved === 'object' && !Array.isArray(saved) && Object.keys(saved).length > 0) {
+    return saved;
+  }
+  if (state.latestRunPayload && typeof state.latestRunPayload === 'object' && !Array.isArray(state.latestRunPayload) && Object.keys(state.latestRunPayload).length > 0) {
+    return state.latestRunPayload;
+  }
+  return structuredClone(TRIGGER_SAMPLE_PRESETS[flow?.triggerType] || TRIGGER_SAMPLE_PRESETS.manual);
+}
+
+function setSamplePayloadForFlow(flow, obj) {
+  if (!flow) return;
+  if (!flow.triggerConfig || typeof flow.triggerConfig !== 'object') flow.triggerConfig = {};
+  flow.triggerConfig.samplePayload = obj && typeof obj === 'object' && !Array.isArray(obj) ? obj : {};
+}
 
 function loadStarredApps() {
   try {
@@ -439,8 +462,34 @@ function openFlowInEditor(flow) {
   state.selection = null;
   state.lastWebhookToken = '';
   state.lastTestResult = null;
+  state.latestRunPayload = null;
+  state.kvModes = {};
   setDirty(!flow.id);
   switchView('editor');
+
+  // Auto-load latest real run data so INPUT / OUTPUT JSON trees reflect actual flow payloads immediately
+  if (flow.id) {
+    const targetId = flow.id;
+    api(`/api/runs?flowId=${encodeURIComponent(targetId)}`).then(res => {
+      if (state.draftFlow?.id !== targetId) return;
+      const latest = (res?.runs || [])[0];
+      if (!latest) return;
+      if (latest.triggerPayload && typeof latest.triggerPayload === 'object') {
+        state.latestRunPayload = latest.triggerPayload;
+      }
+      if (!state.lastTestResult && Array.isArray(latest.stepsLog) && latest.stepsLog.length) {
+        state.lastTestResult = {
+          ok: latest.status !== 'failed',
+          status: latest.status,
+          durationMs: latest.durationMs,
+          stepsLog: latest.stepsLog,
+          fromHistory: true,
+        };
+        renderEditorCanvas();
+      }
+      if (state.selection) renderInspectorDrawer();
+    }).catch(() => {});
+  }
 }
 
 // --- Data Loaders ---
@@ -1211,50 +1260,496 @@ function renderAppPicker() {
   }));
 }
 
-// --- Floating Inspector Drawer (Module / Trigger / Edge) ---
-function collectDataPills(excludeNodeId = '') {
-  const pills = ['trigger.title', 'trigger.message', 'trigger.severity', 'trigger.email', 'trigger.requesterEmail', 'trigger.ticketCode', 'trigger.fullName', 'trigger.items', 'flow.name', 'item', 'index', 'error.message'];
-  const g = state.draftFlow?.graph;
-  if (g) {
-    for (const n of g.nodes) {
-      if (n.id === excludeNodeId) continue;
-      const run = getNodeRunResult(n.id);
-      if (run?.data && typeof run.data === 'object') {
-        Object.keys(run.data).slice(0, 6).forEach(k => pills.push(`nodes.${n.id}.data.${k}`));
-      } else {
-        pills.push(`nodes.${n.id}.data.text`);
+// --- n8n-Style Split Data Mapper: Dynamic Upstream JSON Tree, Drag-and-Drop & Visual KV Builder ---
+function getUpstreamInfo(graph, targetId, targetKind = 'node') {
+  const edges = graph?.edges || [];
+  const nodeMap = new Map((graph?.nodes || []).map(n => [n.id, n]));
+  const startNode = targetKind === 'edge'
+    ? edges.find(e => e.id === targetId)?.source
+    : targetId;
+  if (!startNode || startNode === 'trigger') {
+    return { nodes: [], hasIterator: false, hasErrorRoute: false, setVarKeys: [] };
+  }
+
+  const visited = new Set();
+  const ordered = [];
+  let hasIterator = false;
+  let hasErrorRoute = false;
+  const setVarKeys = new Set();
+
+  if (targetKind === 'edge') {
+    const ed = edges.find(e => e.id === targetId);
+    if (ed?.isErrorRoute) hasErrorRoute = true;
+  }
+
+  function walk(curId) {
+    for (const e of edges) {
+      if (e.target !== curId) continue;
+      if (e.isErrorRoute) hasErrorRoute = true;
+      if (e.source === 'trigger' || visited.has(e.source)) continue;
+      visited.add(e.source);
+      const node = nodeMap.get(e.source);
+      if (!node) continue;
+      if (node.type === 'iterator') hasIterator = true;
+      if (node.type === 'set_variable' && node.config?.vars && typeof node.config.vars === 'object') {
+        Object.keys(node.config.vars).forEach(k => setVarKeys.add(k));
       }
+      walk(e.source);
+      ordered.push(node);
     }
   }
-  return [...new Set(pills)];
+
+  if (targetKind === 'edge') {
+    const srcNode = nodeMap.get(startNode);
+    if (srcNode && !visited.has(srcNode.id)) {
+      visited.add(srcNode.id);
+      if (srcNode.type === 'iterator') hasIterator = true;
+      if (srcNode.type === 'set_variable' && srcNode.config?.vars && typeof srcNode.config.vars === 'object') {
+        Object.keys(srcNode.config.vars).forEach(k => setVarKeys.add(k));
+      }
+      walk(srcNode.id);
+      ordered.push(srcNode);
+    }
+  } else {
+    walk(startNode);
+  }
+  return { nodes: ordered, hasIterator, hasErrorRoute, setVarKeys: [...setVarKeys] };
 }
 
-function buildPillPicker(excludeNodeId) {
-  const box = el('div', 'pill-picker');
-  box.append(el('small', '', 'Chèn biến nhanh (click để chèn vào ô đang chọn):'));
-  const wrap = el('div', 'pill-wrap');
-  collectDataPills(excludeNodeId).forEach(token => {
-    const btn = el('button', 'data-pill', token);
-    btn.type = 'button';
-    btn.addEventListener('click', () => {
-      const target = state.lastFocusedInput;
-      if (!target || !document.body.contains(target)) { toast(`Biến: {{${token}}}`); return; }
-      const insert = `{{${token}}}`;
-      const start = target.selectionStart ?? target.value.length;
-      const end = target.selectionEnd ?? target.value.length;
-      target.value = target.value.slice(0, start) + insert + target.value.slice(end);
-      target.dispatchEvent(new Event('input', { bubbles: true }));
-      target.focus();
-    });
-    wrap.append(btn);
+function inferNodeOutputSchema(node) {
+  const cfg = node?.config || {};
+  switch (node?.type) {
+    case 'transform': return cfg.output && typeof cfg.output === 'object' ? cfg.output : {};
+    case 'set_variable': return cfg.vars && typeof cfg.vars === 'object' ? cfg.vars : {};
+    case 'date_time': return { iso: '2026-12-29T08:00:00Z', viDate: '29/12/2026', viDateTime: '08:00 29/12/2026', dateOnly: '2026-12-29', unix: 0 };
+    case 'text_parser': return cfg.operation === 'split' ? { items: ['a', 'b'], count: 2, text: '' } : { text: '', value: '', matched: true };
+    case 'datastore': return { exists: true, key: cfg.key || '', value: '' };
+    case 'iterator': return { count: 0, truncated: false };
+    case 'aggregator': return { count: 0, text: '', items: [] };
+    case 'send_email': return { to: cfg.to || '', subject: cfg.subject || '', provider: 'm365_graph' };
+    case 'it_asset_ticket': return { id: '', ticketCode: 'TCK-2026-0001', title: cfg.title || '' };
+    case 'it_asset_lookup': return { found: true, count: 1, employee: { employeeId: '', fullName: '', email: '', department: '', jobTitle: '', status: 'ACTIVE', laptops: [] } };
+    case 'docs_search': return { count: 1, top: { id: '', title: '', summary: '', url: '' }, items: [] };
+    case 'desk_action':
+      if (cfg.action === 'list_tickets') return { count: 0, tickets: [{ ticketCode: 'DSK-2026-0001', title: '', priority: 'medium', status: 'open', requesterName: '' }] };
+      if (cfg.action === 'add_comment') return { commentId: '', ticketId: '', ticketCode: '', isInternal: true };
+      return { ticket: { id: '', ticketCode: 'DSK-2026-0001', title: '', status: 'open', priority: 'medium' } };
+    case 'chat_notify': return { channel: cfg.channel || 'teams', severity: cfg.severity || 'info', httpStatus: 200 };
+    case 'http_request': return { httpStatus: 200, body: {} };
+    case 'html_extract': {
+      const ex = {};
+      if (cfg.selectors && typeof cfg.selectors === 'object') Object.keys(cfg.selectors).forEach(k => { ex[k] = ['']; });
+      return { url: cfg.url || '', title: '', description: '', extracted: ex };
+    }
+    case 'rss_reader': return { count: 0, newCount: 0, items: [{ guid: '', title: '', link: '', pubDate: '', summary: '' }], newItems: [] };
+    case 'net_probe': return cfg.mode === 'dns'
+      ? { mode: 'dns', domain: cfg.domain || '', recordType: cfg.recordType || 'A', latencyMs: 12, values: [] }
+      : { mode: 'http', url: cfg.url || '', httpStatus: 200, latencyMs: 45, ok: true };
+    case 'data_format':
+      if (cfg.operation === 'csv_build') return { csv: '', rowCount: 0 };
+      if (cfg.operation === 'json_parse') return { parsed: {} };
+      return { html: '', rowCount: 0 };
+    case 'crypto_util': return cfg.operation === 'hmac_verify' ? { valid: true } : { value: '', signature: '' };
+    case 'google_sheets':
+      if (cfg.operation === 'append_row') return { updatedRange: '', updatedRows: 1 };
+      if (cfg.operation === 'lookup_row') return { found: true, row: {} };
+      return { rowCount: 0, headers: [], rows: [] };
+    case 'ai_node': return ['classify', 'extract_json'].includes(cfg.task) ? { provider: cfg.provider || 'workers_ai', text: '', json: {} } : { provider: cfg.provider || 'workers_ai', text: '' };
+    default: return {};
+  }
+}
+
+function typeBadgeMeta(val) {
+  if (val === null || val === undefined) return { cls: '', label: '∅', preview: String(val) };
+  if (Array.isArray(val)) return { cls: 'arr', label: '[]', preview: `[${val.length}]` };
+  if (typeof val === 'object') return { cls: 'obj', label: '{}', preview: `{${Object.keys(val).length}}` };
+  if (typeof val === 'number') return { cls: 'num', label: '#', preview: String(val) };
+  if (typeof val === 'boolean') return { cls: 'bool', label: '✓', preview: String(val) };
+  const s = String(val);
+  return { cls: 'str', label: 'T', preview: s.length > 36 ? `${s.slice(0, 36)}…` : s };
+}
+
+function isSimpleFlatObject(obj) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return false;
+  return Object.values(obj).every(v => v === null || ['string', 'number', 'boolean'].includes(typeof v));
+}
+
+function toggleDropHighlights(active) {
+  document.querySelectorAll('.inspector-drawer input, .inspector-drawer textarea, .kv-drop-zone').forEach(elNode => {
+    if (elNode.disabled) return;
+    if (elNode.classList.contains('kv-key')) return;
+    elNode.classList.toggle('is-drop-ready', active);
+    if (!active) elNode.classList.remove('is-drop-over');
   });
-  box.append(wrap);
-  return box;
 }
 
-function bindFieldFocus(input) {
+function insertTokenIntoInput(input, token) {
+  if (!input || input.disabled) return;
+  const start = input.selectionStart ?? input.value.length;
+  const end = input.selectionEnd ?? input.value.length;
+  input.value = input.value.slice(0, start) + token + input.value.slice(end);
+  const nextPos = start + token.length;
+  try { input.setSelectionRange(nextPos, nextPos); } catch { /* ignore */ }
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  input.focus();
+}
+
+function readDraggedAutosToken(ev) {
+  try {
+    const raw = ev.dataTransfer?.getData('application/x-autos-pill');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed?.token) return parsed;
+    }
+  } catch { /* ignore */ }
+  const text = ev.dataTransfer?.getData('text/plain') || '';
+  if (text.startsWith('{{') && text.endsWith('}}')) {
+    const path = text.slice(2, -2).trim();
+    return { key: path.split('.').pop() || 'field', path, token: text };
+  }
+  return null;
+}
+
+function attachDropTarget(input) {
   input.addEventListener('focus', () => { state.lastFocusedInput = input; });
+  input.addEventListener('dragover', ev => {
+    if (input.disabled || input.classList.contains('kv-key')) return;
+    ev.preventDefault();
+    if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'copy';
+    input.classList.add('is-drop-over');
+  });
+  input.addEventListener('dragleave', () => input.classList.remove('is-drop-over'));
+  input.addEventListener('drop', ev => {
+    if (input.disabled || input.classList.contains('kv-key')) return;
+    const dragged = readDraggedAutosToken(ev);
+    if (!dragged) return;
+    ev.preventDefault();
+    input.classList.remove('is-drop-over');
+    toggleDropHighlights(false);
+    insertTokenIntoInput(input, dragged.token);
+    toast(`Đã thả ${dragged.token}`);
+  });
   return input;
+}
+
+function buildJsonTreeNode(keyLabel, value, pathStr, { draggable = true, depth = 0, maxDepth = 4 } = {}) {
+  const wrap = el('div', 'tree-node');
+  const isContainer = value !== null && typeof value === 'object';
+  const keys = isContainer ? (Array.isArray(value) ? value.map((_, i) => String(i)).slice(0, 6) : Object.keys(value).slice(0, 20)) : [];
+  const canExpand = isContainer && keys.length > 0 && depth < maxDepth;
+  const meta = typeBadgeMeta(value);
+
+  const row = el('div', `tree-row${draggable ? '' : ' is-readonly'}`);
+  if (draggable && pathStr) {
+    row.draggable = true;
+    row.title = `Kéo thả hoặc click để chèn {{${pathStr}}}`;
+    row.addEventListener('dragstart', ev => {
+      const token = `{{${pathStr}}}`;
+      if (ev.dataTransfer) {
+        ev.dataTransfer.setData('text/plain', token);
+        ev.dataTransfer.setData('application/x-autos-pill', JSON.stringify({ key: keyLabel, path: pathStr, token }));
+        ev.dataTransfer.effectAllowed = 'copy';
+      }
+      toggleDropHighlights(true);
+    });
+    row.addEventListener('dragend', () => toggleDropHighlights(false));
+    row.addEventListener('click', ev => {
+      if (ev.target.classList.contains('tree-caret')) return;
+      const token = `{{${pathStr}}}`;
+      if (state.lastFocusedInput && document.body.contains(state.lastFocusedInput) && !state.lastFocusedInput.disabled) {
+        insertTokenIntoInput(state.lastFocusedInput, token);
+      } else {
+        navigator.clipboard?.writeText(token).catch(() => {});
+        toast(`Đã copy ${token} — kéo thả trực tiếp vào ô cần điền.`);
+      }
+    });
+  }
+
+  let childrenEl = null;
+  if (canExpand) {
+    const caret = el('button', 'tree-caret', depth < 1 ? '▾' : '▸');
+    caret.type = 'button';
+    caret.addEventListener('click', ev => {
+      ev.stopPropagation();
+      const hidden = !childrenEl.hidden;
+      childrenEl.hidden = hidden;
+      caret.textContent = hidden ? '▸' : '▾';
+    });
+    row.append(caret);
+  } else {
+    row.append(el('span', 'tree-caret', ''));
+  }
+
+  row.append(el('span', `tree-type ${meta.cls}`, meta.label), el('span', 'tree-key', keyLabel), el('span', 'tree-val', meta.preview));
+  wrap.append(row);
+
+  if (canExpand) {
+    childrenEl = el('div', 'tree-children');
+    childrenEl.hidden = depth >= 1;
+    keys.forEach(k => {
+      const nextPath = pathStr ? `${pathStr}.${k}` : k;
+      childrenEl.append(buildJsonTreeNode(k, value[k], nextPath, { draggable, depth: depth + 1, maxDepth }));
+    });
+    wrap.append(childrenEl);
+  }
+  return wrap;
+}
+
+function buildInputTreePane(graph, targetId, targetKind) {
+  const pane = el('div', 'input-pane');
+  const head = el('div', 'pane-head');
+  head.append(el('strong', '', 'INPUT'), el('small', '', 'Kéo thả vào ô →'));
+  const scroll = el('div', 'input-pane-scroll');
+
+  const mkGroup = ({ title, badgeText, badgeCls, dotColor, iconName, entries, collapsed = false }) => {
+    const grp = el('div', `tree-group${collapsed ? ' is-collapsed' : ''}`);
+    const gHead = el('button', 'tree-group-head');
+    gHead.type = 'button';
+    const dot = el('span', 'mini-app-dot');
+    dot.style.width = '20px'; dot.style.height = '20px'; dot.style.background = dotColor;
+    dot.append(makeIcon(iconName, 11));
+    gHead.append(dot, el('strong', '', title));
+    if (badgeText) gHead.append(el('span', `tree-group-badge ${badgeCls || ''}`, badgeText));
+    gHead.addEventListener('click', () => grp.classList.toggle('is-collapsed'));
+    const gBody = el('div', 'tree-group-body');
+    if (!entries.length) {
+      gBody.append(el('small', 'muted', 'Chưa có trường nào. Thêm ở cấu hình Trigger hoặc bấm Chạy thử.'));
+    } else {
+      entries.forEach(entry => gBody.append(entry));
+    }
+    grp.append(gHead, gBody);
+    return grp;
+  };
+
+  // 1. Trigger payload group (dynamic from samplePayload or latest real run)
+  const trigSample = getSamplePayloadForFlow(state.draftFlow);
+  const trigIsLive = Boolean(state.latestRunPayload && Object.keys(state.latestRunPayload).length);
+  const trigEntries = Object.keys(trigSample || {}).map(k =>
+    buildJsonTreeNode(k, trigSample[k], `trigger.${k}`, { draggable: true, depth: 0 }),
+  );
+  scroll.append(mkGroup({
+    title: `Trigger · ${triggerSummaryText(state.draftFlow)}`,
+    badgeText: trigIsLive ? 'LIVE' : 'MẪU',
+    badgeCls: trigIsLive ? 'live' : 'schema',
+    dotColor: '#f38020',
+    iconName: state.draftFlow.triggerType === 'schedule' ? 'clock' : 'webhooks',
+    entries: trigEntries,
+  }));
+
+  // 2. Upstream nodes strictly connected BEFORE the selected node/edge
+  const up = getUpstreamInfo(graph, targetId, targetKind);
+  up.nodes.forEach(n => {
+    const app = appOfType(n.type);
+    const runRes = getNodeRunResult(n.id);
+    const hasLive = Boolean(runRes && runRes.data && typeof runRes.data === 'object');
+    const sourceObj = hasLive ? runRes.data : inferNodeOutputSchema(n);
+    const entries = Object.keys(sourceObj || {}).map(k =>
+      buildJsonTreeNode(k, sourceObj[k], `nodes.${n.id}.data.${k}`, { draggable: true, depth: 0 }),
+    );
+    scroll.append(mkGroup({
+      title: `${n.name} (${n.id})`,
+      badgeText: hasLive ? 'LIVE' : 'SCHEMA',
+      badgeCls: hasLive ? 'live' : 'schema',
+      dotColor: app.color,
+      iconName: app.icon,
+      entries,
+    }));
+  });
+
+  // 3. Context variables only when relevant to the branch
+  const ctxEntries = [];
+  if (up.hasIterator) {
+    ctxEntries.push(buildJsonTreeNode('item', 'phần tử đang lặp', 'item', { draggable: true }));
+    ctxEntries.push(buildJsonTreeNode('index', 0, 'index', { draggable: true }));
+  }
+  if (up.hasErrorRoute) {
+    ctxEntries.push(buildJsonTreeNode('error', { message: 'Chi tiết lỗi', nodeName: 'Tên module' }, 'error', { draggable: true }));
+  }
+  up.setVarKeys.forEach(k => ctxEntries.push(buildJsonTreeNode(`vars.${k}`, '', `vars.${k}`, { draggable: true })));
+  ctxEntries.push(buildJsonTreeNode('flow.name', state.draftFlow?.name || '', 'flow.name', { draggable: true }));
+  scroll.append(mkGroup({
+    title: 'Biến ngữ cảnh',
+    badgeText: 'CTX',
+    badgeCls: '',
+    dotColor: '#64748b',
+    iconName: 'braces',
+    entries: ctxEntries,
+    collapsed: !up.hasIterator && !up.hasErrorRoute && !up.setVarKeys.length,
+  }));
+
+  pane.append(head, scroll);
+  return pane;
+}
+
+function buildKeyValueOrJsonEditor({ id, label, valueObj, onChange, canEdit, allowDropZone = true, extraActions = [] }) {
+  const safeObj = valueObj && typeof valueObj === 'object' && !Array.isArray(valueObj) ? valueObj : {};
+  if (!state.kvModes[id]) {
+    state.kvModes[id] = isSimpleFlatObject(safeObj) || Object.keys(safeObj).length === 0 ? 'fields' : 'json';
+  }
+  const wrap = el('div', 'kv-editor');
+  const head = el('div', 'kv-head');
+  head.append(el('span', '', label));
+
+  const tabs = el('div', 'seg-tabs');
+  const fieldsBtn = el('button', `seg-tab${state.kvModes[id] === 'fields' ? ' is-active' : ''}`, 'Fields');
+  fieldsBtn.type = 'button';
+  const jsonBtn = el('button', `seg-tab${state.kvModes[id] === 'json' ? ' is-active' : ''}`, 'JSON');
+  jsonBtn.type = 'button';
+  tabs.append(fieldsBtn, jsonBtn);
+  head.append(tabs);
+  wrap.append(head);
+
+  const content = el('div', 'form-stack');
+  content.style.gap = '6px';
+  const errEl = el('div', 'kv-error');
+  errEl.hidden = true;
+
+  let currentObj = structuredClone(safeObj);
+  let pairs = Object.entries(currentObj).map(([k, v]) => ({ key: k, val: v === null || v === undefined ? '' : String(v) }));
+
+  const commitPairs = () => {
+    const next = {};
+    pairs.forEach(p => {
+      const k = p.key.trim();
+      if (k) next[k] = p.val;
+    });
+    currentObj = next;
+    onChange(next);
+    setDirty(true);
+  };
+
+  const renderContent = () => {
+    content.replaceChildren();
+    errEl.hidden = true;
+    const mode = state.kvModes[id];
+    fieldsBtn.classList.toggle('is-active', mode === 'fields');
+    jsonBtn.classList.toggle('is-active', mode === 'json');
+
+    if (mode === 'fields') {
+      const rows = el('div', 'kv-rows');
+      pairs.forEach((p, idx) => {
+        const r = el('div', 'kv-row');
+        const kInp = el('input', 'kv-key'); kInp.placeholder = 'key'; kInp.value = p.key; kInp.disabled = !canEdit;
+        kInp.addEventListener('input', () => { p.key = kInp.value; commitPairs(); });
+        const vInp = el('input'); vInp.placeholder = 'giá trị hoặc {{...}}'; vInp.value = p.val; vInp.disabled = !canEdit;
+        attachDropTarget(vInp);
+        vInp.addEventListener('input', () => { p.val = vInp.value; commitPairs(); });
+        const del = el('button', 'kv-del-btn', '×'); del.type = 'button'; del.disabled = !canEdit;
+        del.title = 'Xóa trường';
+        del.addEventListener('click', () => { pairs.splice(idx, 1); commitPairs(); renderContent(); });
+        r.append(kInp, vInp, del);
+        rows.append(r);
+      });
+      content.append(rows);
+
+      if (canEdit && allowDropZone) {
+        const dz = el('div', 'kv-drop-zone', '+ Kéo biến từ cột INPUT thả vào đây để tự tạo trường');
+        dz.addEventListener('dragover', ev => { ev.preventDefault(); dz.classList.add('is-drop-over'); });
+        dz.addEventListener('dragleave', () => dz.classList.remove('is-drop-over'));
+        dz.addEventListener('drop', ev => {
+          const dragged = readDraggedAutosToken(ev);
+          if (!dragged) return;
+          ev.preventDefault();
+          dz.classList.remove('is-drop-over');
+          toggleDropHighlights(false);
+          const cleanKey = String(dragged.path || dragged.key).split('.').pop() || 'field';
+          pairs.push({ key: cleanKey, val: dragged.token });
+          commitPairs();
+          renderContent();
+          toast(`Đã thêm trường "${cleanKey}" = ${dragged.token}`);
+        });
+        content.append(dz);
+      }
+
+      if (canEdit) {
+        const acts = el('div', 'kv-actions');
+        const addBtn = el('button', 'btn-ghost btn-sm', '+ Thêm trường');
+        addBtn.type = 'button';
+        addBtn.addEventListener('click', () => { pairs.push({ key: '', val: '' }); renderContent(); });
+        acts.append(addBtn, ...extraActions);
+        content.append(acts);
+      }
+    } else {
+      const ta = el('textarea', 'mono');
+      ta.rows = 6;
+      ta.value = JSON.stringify(currentObj, null, 2);
+      ta.disabled = !canEdit;
+      attachDropTarget(ta);
+      ta.addEventListener('input', () => {
+        try {
+          const parsed = JSON.parse(ta.value || '{}');
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            errEl.textContent = 'Cần là một đối tượng JSON {...}';
+            errEl.hidden = false;
+            return;
+          }
+          errEl.hidden = true;
+          currentObj = parsed;
+          pairs = Object.entries(parsed).map(([k, v]) => ({ key: k, val: typeof v === 'object' ? JSON.stringify(v) : String(v ?? '') }));
+          onChange(parsed);
+          setDirty(true);
+        } catch {
+          errEl.textContent = 'JSON chưa hợp lệ — chỉnh tiếp để lưu.';
+          errEl.hidden = false;
+        }
+      });
+      content.append(ta, errEl);
+      if (canEdit && extraActions.length) {
+        const acts = el('div', 'kv-actions');
+        acts.append(...extraActions);
+        content.append(acts);
+      }
+    }
+  };
+
+  fieldsBtn.addEventListener('click', () => {
+    if (!isSimpleFlatObject(currentObj)) {
+      toast('JSON có cấu trúc lồng sâu — chuyển sang dạng chuỗi JSON để sửa phẳng hoặc dùng tab JSON.');
+    }
+    pairs = Object.entries(currentObj).map(([k, v]) => ({ key: k, val: typeof v === 'object' ? JSON.stringify(v) : String(v ?? '') }));
+    state.kvModes[id] = 'fields';
+    renderContent();
+  });
+  jsonBtn.addEventListener('click', () => {
+    state.kvModes[id] = 'json';
+    renderContent();
+  });
+
+  renderContent();
+  wrap.append(content);
+  return wrap;
+}
+
+function buildOutputViewer(runRes) {
+  const box = el('div', 'out-viewer');
+  const head = el('div', 'kv-head');
+  head.append(el('span', '', `OUTPUT (${runRes.status} · ${runRes.durationMs} ms)`));
+  const tabs = el('div', 'seg-tabs');
+  const tBtn = el('button', `seg-tab${state.outputViewMode === 'tree' ? ' is-active' : ''}`, 'Cây JSON');
+  tBtn.type = 'button';
+  const rBtn = el('button', `seg-tab${state.outputViewMode === 'raw' ? ' is-active' : ''}`, 'Raw');
+  rBtn.type = 'button';
+  tabs.append(tBtn, rBtn);
+  head.append(tabs);
+
+  const view = el('div');
+  const payload = runRes.data ?? { message: runRes.message };
+  const render = () => {
+    tBtn.classList.toggle('is-active', state.outputViewMode === 'tree');
+    rBtn.classList.toggle('is-active', state.outputViewMode === 'raw');
+    if (state.outputViewMode === 'tree' && payload && typeof payload === 'object') {
+      const tw = el('div', 'out-tree-wrap');
+      Object.keys(payload).forEach(k => tw.append(buildJsonTreeNode(k, payload[k], k, { draggable: false, depth: 0 })));
+      view.replaceChildren(tw);
+    } else {
+      view.replaceChildren(el('div', 'output-box', JSON.stringify(payload, null, 2)));
+    }
+  };
+  tBtn.addEventListener('click', () => { state.outputViewMode = 'tree'; render(); });
+  rBtn.addEventListener('click', () => { state.outputViewMode = 'raw'; render(); });
+  render();
+  box.append(head, view);
+  return box;
 }
 
 function renderInspectorDrawer() {
@@ -1266,9 +1761,13 @@ function renderInspectorDrawer() {
 
   if (!state.draftFlow || !state.selection) {
     drawer.hidden = true;
+    drawer.classList.remove('is-split');
     return;
   }
   drawer.hidden = false;
+  const isSplit = state.selection.kind === 'node' || state.selection.kind === 'edge';
+  drawer.classList.toggle('is-split', isSplit);
+
   const canEdit = Boolean(state.me?.canEdit);
   const g = ensureGraph(state.draftFlow);
   const stack = el('div', 'form-stack');
@@ -1281,7 +1780,7 @@ function renderInspectorDrawer() {
     inp.value = value ?? '';
     inp.placeholder = placeholder;
     inp.disabled = !canEdit;
-    bindFieldFocus(inp);
+    attachDropTarget(inp);
     inp.addEventListener('input', () => { setDirty(true); onInput(inp.value); });
     l.append(inp);
     return l;
@@ -1353,7 +1852,36 @@ function renderInspectorDrawer() {
       stack.append(wh);
     }
 
-    stack.append(mkField('Dữ liệu chạy thử (Test Payload JSON)', state.testPayloadText, v => { state.testPayloadText = v; }, { textarea: true, mono: true }));
+    // Per-flow dynamic Sample / Test Payload (Fields <-> JSON, preset button & import from real run)
+    const presetBtn = el('button', 'btn-ghost btn-sm', '⚡ Mẫu theo Trigger');
+    presetBtn.type = 'button';
+    presetBtn.addEventListener('click', () => {
+      setSamplePayloadForFlow(state.draftFlow, structuredClone(TRIGGER_SAMPLE_PRESETS[state.draftFlow.triggerType] || TRIGGER_SAMPLE_PRESETS.manual));
+      setDirty(true);
+      renderInspectorDrawer();
+    });
+    const extraBtns = [presetBtn];
+    if (state.latestRunPayload && Object.keys(state.latestRunPayload).length) {
+      const liveBtn = el('button', 'btn-ghost btn-sm', '📥 Từ lượt chạy thật');
+      liveBtn.type = 'button';
+      liveBtn.addEventListener('click', () => {
+        setSamplePayloadForFlow(state.draftFlow, structuredClone(state.latestRunPayload));
+        setDirty(true);
+        renderInspectorDrawer();
+        toast('Đã nạp payload từ lượt chạy gần nhất.');
+      });
+      extraBtns.push(liveBtn);
+    }
+    stack.append(buildKeyValueOrJsonEditor({
+      id: `trig_sample_${state.draftFlow.id || 'new'}`,
+      label: 'Dữ liệu đầu vào / Chạy thử',
+      valueObj: getSamplePayloadForFlow(state.draftFlow),
+      onChange: obj => setSamplePayloadForFlow(state.draftFlow, obj),
+      canEdit,
+      allowDropZone: false,
+      extraActions: extraBtns,
+    }));
+
     body.replaceChildren(stack);
     return;
   }
@@ -1378,13 +1906,17 @@ function renderInspectorDrawer() {
 
     const f = edge.filter || { field: '', operator: 'equals', value: '' };
     const syncFilter = () => { edge.filter = f.field.trim() ? { ...f } : null; renderEdgesOnly(); };
-    stack.append(mkField('Trường điều kiện (vd: trigger.severity)', f.field, v => { f.field = v; syncFilter(); }));
+    const fieldInp = mkField('Trường điều kiện (kéo từ INPUT thả vào)', f.field, v => {
+      const clean = v.replace(/^\{\{\s*|\s*\}\}$/g, '');
+      f.field = clean;
+      syncFilter();
+    });
+    stack.append(fieldInp);
     const opSel = el('select'); opSel.disabled = !canEdit;
     [['equals', 'Bằng (=)'], ['not_equals', 'Khác (!=)'], ['contains', 'Chứa'], ['not_contains', 'Không chứa'], ['in', 'Thuộc danh sách (phẩy)'], ['gt', 'Lớn hơn'], ['lt', 'Nhỏ hơn'], ['exists', 'Có tồn tại'], ['not_exists', 'Không tồn tại']].forEach(([v, l]) => opSel.append(new Option(l, v, false, v === f.operator)));
     opSel.addEventListener('change', () => { f.operator = opSel.value; setDirty(true); syncFilter(); });
     const opL = el('label', '', 'Toán tử'); opL.append(opSel);
     stack.append(opL, mkField('Giá trị so sánh', f.value, v => { f.value = v; syncFilter(); }, { placeholder: 'urgent,high' }));
-    stack.append(buildPillPicker(''));
     if (canEdit) {
       const del = el('button', 'btn-danger btn-sm', 'Xóa dây nối'); del.type = 'button';
       del.addEventListener('click', () => {
@@ -1396,7 +1928,9 @@ function renderInspectorDrawer() {
       });
       stack.append(del);
     }
-    body.replaceChildren(stack);
+    const rightPane = el('div', 'config-pane');
+    rightPane.append(stack);
+    body.replaceChildren(buildInputTreePane(g, edge.id, 'edge'), rightPane);
     return;
   }
 
@@ -1440,9 +1974,15 @@ function renderInspectorDrawer() {
   } else if (node.type === 'date_time') {
     stack.append(mkField('Thời gian đầu vào (trống = hiện tại)', cfg.input, v => { cfg.input = v; }), mkField('Múi giờ', cfg.timezone || 'Asia/Ho_Chi_Minh', v => { cfg.timezone = v; }), mkField('Cộng/trừ ngày', cfg.offsetDays ?? 0, v => { cfg.offsetDays = Number(v || 0); }, { type: 'number' }), mkField('Cộng/trừ phút', cfg.offsetMinutes ?? 0, v => { cfg.offsetMinutes = Number(v || 0); }, { type: 'number' }));
   } else if (node.type === 'set_variable') {
-    stack.append(mkField('JSON biến tạm ({{vars.key}})', JSON.stringify(cfg.vars || {}, null, 2), v => { try { cfg.vars = JSON.parse(v); } catch { /* keep */ } }, { textarea: true, mono: true }));
+    stack.append(buildKeyValueOrJsonEditor({
+      id: `sv_${node.id}`, label: 'Biến tạm ({{vars.key}})', valueObj: cfg.vars || {},
+      onChange: obj => { cfg.vars = obj; }, canEdit,
+    }));
   } else if (node.type === 'transform') {
-    stack.append(mkField('JSON đầu ra', JSON.stringify(cfg.output || {}, null, 2), v => { try { cfg.output = JSON.parse(v); } catch { /* keep */ } }, { textarea: true, mono: true }));
+    stack.append(buildKeyValueOrJsonEditor({
+      id: `tr_${node.id}`, label: 'Dữ liệu đầu ra (Mapping)', valueObj: cfg.output || {},
+      onChange: obj => { cfg.output = obj; }, canEdit,
+    }));
   } else if (node.type === 'send_email') {
     stack.append(mkField('Người nhận', cfg.to, v => { cfg.to = v; }), mkField('Tiêu đề', cfg.subject, v => { cfg.subject = v; }), mkField('Nội dung (Plain text)', cfg.text, v => { cfg.text = v; }, { textarea: true }), mkField('HTML tùy chỉnh (tùy chọn)', cfg.html, v => { cfg.html = v; }, { textarea: true, mono: true }));
   } else if (node.type === 'it_asset_ticket') {
@@ -1487,9 +2027,21 @@ function renderInspectorDrawer() {
     const sl = el('label', '', 'Mức độ'); sl.append(sevSel);
     stack.append(cl, chl, sl, mkField('Webhook URL (nếu chưa chọn kết nối)', cfg.url, v => { cfg.url = v; }), mkField('Tiêu đề', cfg.title, v => { cfg.title = v; }), mkField('Nội dung', cfg.message, v => { cfg.message = v; }, { textarea: true }), mkField('Link URL (tùy chọn)', cfg.linkUrl, v => { cfg.linkUrl = v; }));
   } else if (node.type === 'webhook_response') {
-    stack.append(mkField('HTTP Status Code', cfg.statusCode ?? 200, v => { cfg.statusCode = Number(v || 200); }, { type: 'number' }), mkField('JSON Body phản hồi', JSON.stringify(cfg.body ?? { ok: true }, null, 2), v => { try { cfg.body = JSON.parse(v); } catch { cfg.body = v; } }, { textarea: true, mono: true }));
+    stack.append(
+      mkField('HTTP Status Code', cfg.statusCode ?? 200, v => { cfg.statusCode = Number(v || 200); }, { type: 'number' }),
+      buildKeyValueOrJsonEditor({
+        id: `wr_${node.id}`, label: 'Body phản hồi', valueObj: (cfg.body && typeof cfg.body === 'object' && !Array.isArray(cfg.body)) ? cfg.body : { ok: true },
+        onChange: obj => { cfg.body = obj; }, canEdit,
+      }),
+    );
   } else if (node.type === 'html_extract') {
-    stack.append(mkField('URL HTTPS công khai', cfg.url, v => { cfg.url = v; }), mkField('Map CSS Selector (JSON)', JSON.stringify(cfg.selectors || { heading: 'h1' }, null, 2), v => { try { cfg.selectors = JSON.parse(v); } catch { /* keep */ } }, { textarea: true, mono: true }));
+    stack.append(
+      mkField('URL HTTPS công khai', cfg.url, v => { cfg.url = v; }),
+      buildKeyValueOrJsonEditor({
+        id: `hx_${node.id}`, label: 'Trường → CSS Selector', valueObj: cfg.selectors || { heading: 'h1' },
+        onChange: obj => { cfg.selectors = obj; }, canEdit, allowDropZone: false,
+      }),
+    );
   } else if (node.type === 'rss_reader') {
     stack.append(mkField('RSS / Atom URL', cfg.url, v => { cfg.url = v; }), mkField('Số bài tối đa', cfg.limit ?? 10, v => { cfg.limit = Number(v || 10); }, { type: 'number' }));
     const dChk = el('input'); dChk.type = 'checkbox'; dChk.checked = Boolean(cfg.dedup); dChk.disabled = !canEdit;
@@ -1560,10 +2112,15 @@ function renderInspectorDrawer() {
     state.connections.forEach(c => connSel.append(new Option(`${c.name} (${c.kind})`, c.id, false, c.id === cfg.connectionId)));
     connSel.addEventListener('change', () => { cfg.connectionId = connSel.value || ''; setDirty(true); });
     const cl = el('label', '', 'Kết nối đã lưu'); cl.append(connSel);
-    stack.append(cl, mkField('URL HTTPS', cfg.url, v => { cfg.url = v; }), mkField('JSON Body', JSON.stringify(cfg.body || {}, null, 2), v => { try { cfg.body = JSON.parse(v); } catch { /* keep */ } }, { textarea: true, mono: true }));
+    stack.append(
+      cl,
+      mkField('URL HTTPS', cfg.url, v => { cfg.url = v; }),
+      buildKeyValueOrJsonEditor({
+        id: `http_${node.id}`, label: 'Body gửi đi', valueObj: (cfg.body && typeof cfg.body === 'object' && !Array.isArray(cfg.body)) ? cfg.body : {},
+        onChange: obj => { cfg.body = obj; }, canEdit,
+      }),
+    );
   }
-
-  stack.append(buildPillPicker(node.id));
 
   const errSel = el('select'); errSel.disabled = !canEdit;
   [['stop', 'Dừng nhánh khi lỗi (mặc định)'], ['ignore', 'Bỏ qua lỗi & chạy tiếp'], ['resume', 'Ưu tiên nhánh Error Route']].forEach(([v, l]) => errSel.append(new Option(l, v, false, v === (node.onError || 'stop'))));
@@ -1606,11 +2163,12 @@ function renderInspectorDrawer() {
 
   const runRes = getNodeRunResult(node.id);
   if (runRes) {
-    stack.append(el('strong', '', `Output (${runRes.status} · ${runRes.durationMs} ms)`));
-    stack.append(el('div', 'output-box', JSON.stringify(runRes.data ?? { message: runRes.message }, null, 2)));
+    stack.append(buildOutputViewer(runRes));
   }
 
-  body.replaceChildren(stack);
+  const rightPane = el('div', 'config-pane');
+  rightPane.append(stack);
+  body.replaceChildren(buildInputTreePane(g, node.id, 'node'), rightPane);
 }
 
 async function saveCurrentFlow() {
@@ -1803,8 +2361,7 @@ function bindEvents() {
       toast('Hãy thêm ít nhất 1 module trước khi chạy thử.');
       return;
     }
-    let payload = {};
-    try { payload = JSON.parse(state.testPayloadText || '{}'); } catch { toast('Test Payload không phải JSON hợp lệ.'); return; }
+    const payload = getSamplePayloadForFlow(state.draftFlow);
     const runBtn = document.getElementById('editor-run-btn');
     runBtn.disabled = true;
     try {
@@ -1816,6 +2373,7 @@ function bindEvents() {
         method: 'POST',
         body: JSON.stringify({ payload }),
       });
+      state.latestRunPayload = structuredClone(payload);
       state.lastTestResult = res;
       toast(res.ok ? `Chạy thử: ${res.status} (${res.durationMs} ms)` : `Chạy thử lỗi: ${res.errorMessage}`);
       const logs = Array.isArray(res.stepsLog) ? res.stepsLog : [];
