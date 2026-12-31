@@ -3,6 +3,42 @@
 
   const SVG_NS = 'http://www.w3.org/2000/svg';
 
+  const MODULE_CATALOG = [
+    {
+      category: 'Điều phối & Lọc luồng (Flow Control)',
+      items: [
+        { code: 'IF', label: 'Bộ lọc IF', sub: 'Điều kiện IF/AND/OR', color: '#f6821f', config: { 'Điều kiện 1': 'status equals ok', 'Kết hợp': 'AND' }, tokens: ['{{steps.prev.status}}'], output: { matched: true, passed: true } },
+        { code: 'RT', label: 'Router nhánh', sub: 'Rẽ nhiều nhánh song song', color: '#ea580c', config: { 'Chế độ': 'Tất cả nhánh thỏa điều kiện' }, tokens: ['{{trigger.event}}'], output: { routed: 2, fallback: false } },
+        { code: 'KV', label: 'KV Get / Set', sub: 'Chống trùng có TTL', color: '#0f766e', config: { 'Thao tác': 'GET nếu trống → SET', 'Key': 'demo:{{trigger.id}}', 'TTL (giây)': '3600' }, tokens: ['{{steps.prev.id}}'], output: { key: 'demo:item-1', existed: false, ttlSeconds: 3600 } },
+      ],
+    },
+    {
+      category: 'Chat & Email',
+      items: [
+        { code: 'SL', label: 'Slack Message', sub: 'Gửi kênh Slack', color: '#4a154b', config: { 'Kết nối': 'Slack Bot Token', 'Kênh': '#it-ops-alerts', 'Nội dung': 'Cập nhật từ CyberSMA Autos' }, tokens: ['{{trigger.title}}'], output: { ok: true, channel: '#it-ops-alerts', ts: '1798680100.001200' } },
+        { code: 'TG', label: 'Telegram Bot', sub: 'Nhắn nhóm Telegram', color: '#0ea5e9', config: { 'Chat ID': '-1001928374', 'Nội dung': '🤖 Thông báo tự động từ Autos' }, tokens: ['{{trigger.title}}'], output: { ok: true, messageId: 9104 } },
+        { code: 'MT', label: 'Microsoft Teams', sub: 'Adaptive Card Webhook', color: '#4f46e5', config: { 'Kênh': 'IT Operations', 'Tiêu đề': 'Cảnh báo tự động' }, tokens: ['{{trigger.monitor}}'], output: { ok: true, status: 202 } },
+        { code: 'M3', label: 'Email M365', sub: 'Microsoft Graph API', color: '#2563eb', config: { 'Người nhận': 'it-team@congty.vn', 'Tiêu đề': '[Autos] Thông báo quy trình' }, tokens: ['{{trigger.customerEmail}}'], output: { ok: true, accepted: true, to: 'it-team@congty.vn' } },
+      ],
+    },
+    {
+      category: 'Hệ sinh thái CyberSMA',
+      items: [
+        { code: 'DK', label: 'CyberSMA Desk', sub: 'Tạo / cập nhật ticket', color: '#0284c7', config: { 'Độ ưu tiên': 'High', 'Tiêu đề': 'Ticket tự động từ Autos' }, tokens: ['{{trigger.monitor}}'], output: { ok: true, ticketCode: 'DESK-1099', priority: 'high' } },
+        { code: 'DC', label: 'CyberSMA Docs', sub: 'Lưu nháp SOP/Runbook', color: '#d97706', config: { 'Thư mục': 'Runbooks', 'Định dạng': 'Markdown + Mermaid' }, tokens: ['{{trigger.code}}'], output: { ok: true, docId: 'doc_demo_01', visibility: 'internal' } },
+        { code: 'IA', label: 'IT Asset Lookup', sub: 'Tra cứu thiết bị', color: '#1d4ed8', config: { 'Tìm theo': 'Email nhân viên / Serial' }, tokens: ['{{trigger.requester}}'], output: { found: true, assetTag: 'LAP-0142', model: 'Dell Latitude 5440' } },
+      ],
+    },
+    {
+      category: 'Dữ liệu & AI',
+      items: [
+        { code: 'GS', label: 'Google Sheets', sub: 'Ghi dòng mới', color: '#15803d', config: { 'Bảng tính': 'Automation_Log', 'Trang': 'Sheet1' }, tokens: ['{{trigger.orderId}}'], output: { ok: true, updatedRange: 'Sheet1!A10:D10' } },
+        { code: 'HT', label: 'HTTP Request', sub: 'Gọi REST API ngoài', color: '#475569', config: { 'Phương thức': 'POST', 'URL': 'https://api.example.com/hook' }, tokens: ['{{trigger.event}}'], output: { status: 200, ok: true, latencyMs: 148 } },
+        { code: 'AI', label: 'Workers AI / Gemini', sub: 'Tóm tắt & phân loại', color: '#7c3aed', config: { 'Model': 'Workers AI · Llama 3.3', 'Prompt': 'Tóm tắt ngắn gọn sự kiện đầu vào' }, tokens: ['{{trigger.description}}'], output: { summary: 'Đã phân tích nội dung và gắn nhãn mức độ ưu tiên trung bình.', confidence: 0.92 } },
+      ],
+    },
+  ];
+
   const BASE_SCENARIOS = [
     {
       id: 'pulse-slack-desk',
@@ -223,6 +259,9 @@
   const logDetailBody = document.querySelector('[data-log-detail-body]');
   const kvTableEl = document.querySelector('[data-kv-table]');
   const toastEl = document.querySelector('[data-toast]');
+  const modulePickerDialog = document.querySelector('[data-module-picker-dialog]');
+  const modulePickerBody = document.querySelector('[data-module-picker-body]');
+  let customNodeSeq = 10;
 
   function currentScenario() {
     return scenarios.find(s => s.id === activeScenarioId) || scenarios[0];
@@ -472,6 +511,60 @@
           box.append(sm, list);
           els.push(box);
         }
+        const divider = document.createElement('div');
+        divider.className = 'insp-divider';
+        els.push(divider);
+
+        const connectCandidates = sc.nodes.filter(n => n.id !== node.id && !sc.edges.some(e => e.from === node.id && e.to === n.id));
+        if (connectCandidates.length) {
+          const cGroup = document.createElement('div');
+          cGroup.className = 'field-group';
+          const cLbl = document.createElement('label');
+          cLbl.textContent = 'Nối dây tới node khác';
+          const cRow = document.createElement('div');
+          cRow.className = 'insp-connect-row';
+          const sel = document.createElement('select');
+          connectCandidates.forEach(cand => {
+            sel.add(new Option(`${cand.label} (${cand.code})`, cand.id));
+          });
+          const addEdgeBtn = document.createElement('button');
+          addEdgeBtn.type = 'button';
+          addEdgeBtn.className = 'btn btn-sm';
+          addEdgeBtn.textContent = 'Nối dây';
+          addEdgeBtn.addEventListener('click', () => {
+            const targetId = sel.value;
+            if (!targetId) return;
+            sc.edges.push({ id: `edge_${++customNodeSeq}`, from: node.id, to: targetId, filter: null });
+            renderWiresAndFilters();
+            renderInspector();
+            showToast('Đã thêm dây nối mới.');
+          });
+          cRow.append(sel, addEdgeBtn);
+          cGroup.append(cLbl, cRow);
+          els.push(cGroup);
+        }
+
+        const isTrigger = sc.nodes[0]?.id === node.id;
+        const delWrap = document.createElement('div');
+        delWrap.className = 'insp-danger-wrap';
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'btn btn-sm btn-danger';
+        delBtn.textContent = isTrigger ? 'Không thể xóa node Trigger gốc' : 'Xóa module này';
+        delBtn.disabled = isTrigger;
+        delBtn.addEventListener('click', () => {
+          if (isTrigger) return;
+          sc.nodes = sc.nodes.filter(n => n.id !== node.id);
+          sc.edges = sc.edges.filter(e => e.from !== node.id && e.to !== node.id);
+          delete nodeStates[node.id];
+          closeInspector();
+          renderWiresAndFilters();
+          renderNodes();
+          showToast(`Đã xóa module "${node.label}"`);
+        });
+        delWrap.append(delBtn);
+        els.push(delWrap);
+
         inspBody.replaceChildren(...els);
       }
       return;
@@ -503,7 +596,17 @@
     hint.style.fontSize = '11.5px';
     hint.style.color = '#64748b';
     hint.textContent = 'Bản đầy đủ trên CyberSMA hỗ trợ thêm/xóa nhánh IF, AND, OR, contains, exists, not_exists, lớn hơn, nhỏ hơn và bật/tắt dây trực tiếp.';
-    inspBody.replaceChildren(...ruleEls, hint);
+    const delEdgeBtn = document.createElement('button');
+    delEdgeBtn.type = 'button';
+    delEdgeBtn.className = 'btn btn-sm btn-danger';
+    delEdgeBtn.textContent = 'Xóa dây nối này';
+    delEdgeBtn.addEventListener('click', () => {
+      sc.edges = sc.edges.filter(e => e.id !== edge.id);
+      closeInspector();
+      renderWiresAndFilters();
+      showToast('Đã xóa dây nối.');
+    });
+    inspBody.replaceChildren(...ruleEls, hint, delEdgeBtn);
   }
 
   function renderLogs() {
@@ -672,20 +775,96 @@
   });
   document.querySelector('[data-run-btn]')?.addEventListener('click', runScenario);
   document.querySelector('[data-run-from-logs]')?.addEventListener('click', runScenario);
+  function renderModulePicker() {
+    if (!modulePickerBody) return;
+    modulePickerBody.replaceChildren(...MODULE_CATALOG.map(group => {
+      const sec = document.createElement('div');
+      const title = document.createElement('p');
+      title.className = 'module-cat-title';
+      title.textContent = group.category;
+      const grid = document.createElement('div');
+      grid.className = 'module-grid';
+      group.items.forEach(item => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'module-item';
+        const dot = document.createElement('span');
+        dot.className = 'module-item-dot';
+        dot.style.background = item.color;
+        dot.textContent = item.code;
+        const info = document.createElement('span');
+        const st = document.createElement('strong');
+        st.textContent = item.label;
+        const sm = document.createElement('small');
+        sm.textContent = item.sub;
+        info.append(st, sm);
+        btn.append(dot, info);
+        btn.addEventListener('click', () => addModuleToScenario(item));
+        grid.append(btn);
+      });
+      sec.append(title, grid);
+      return sec;
+    }));
+  }
+
+  function addModuleToScenario(template) {
+    const sc = currentScenario();
+    const anchor = (selectedItem?.type === 'node' && sc.nodes.find(n => n.id === selectedItem.id))
+      || sc.nodes[sc.nodes.length - 1];
+    const id = `c_${++customNodeSeq}`;
+    let x = anchor ? anchor.x + 220 : 200;
+    let y = anchor ? anchor.y : 260;
+    if (x > 1140) { x = 860; y = Math.min(640, y + 170); }
+    let attempts = 0;
+    while (attempts < 8 && sc.nodes.some(n => Math.hypot(n.x - x, n.y - y) < 110)) {
+      y += 120;
+      if (y > 680) { y = 140; x = Math.min(1180, x + 150); }
+      attempts++;
+    }
+    const newNode = {
+      id,
+      code: template.code,
+      label: template.label,
+      sub: template.sub,
+      color: template.color,
+      x,
+      y,
+      config: deepClone(template.config),
+      tokens: deepClone(template.tokens || []),
+      output: deepClone(template.output || { ok: true }),
+    };
+    sc.nodes.push(newNode);
+    if (anchor) {
+      sc.edges.push({ id: `edge_${++customNodeSeq}`, from: anchor.id, to: newNode.id, filter: null });
+    }
+    modulePickerDialog?.close();
+    setView('canvas');
+    openNodeInspector(newNode.id);
+    showToast(`Đã thêm module "${newNode.label}"${anchor ? ` (nối từ ${anchor.label})` : ''}`);
+  }
+
+  document.querySelector('[data-open-module-picker]')?.addEventListener('click', () => {
+    if (isRunning) return;
+    renderModulePicker();
+    modulePickerDialog?.showModal();
+  });
+  document.querySelector('[data-close-module-picker]')?.addEventListener('click', () => modulePickerDialog?.close());
+  modulePickerDialog?.addEventListener('click', event => {
+    if (event.target === modulePickerDialog) modulePickerDialog.close();
+  });
+
   document.querySelector('[data-reset-layout]')?.addEventListener('click', () => {
+    if (isRunning) return;
     const orig = BASE_SCENARIOS.find(s => s.id === activeScenarioId);
     if (!orig) return;
-    const sc = currentScenario();
-    orig.nodes.forEach((n, idx) => {
-      if (sc.nodes[idx]) {
-        sc.nodes[idx].x = n.x;
-        sc.nodes[idx].y = n.y;
-      }
-    });
+    const idx = scenarios.findIndex(s => s.id === activeScenarioId);
+    if (idx >= 0) scenarios[idx] = deepClone(orig);
+    nodeStates = {};
+    edgeStates = {};
+    closeInspector();
     updateZoom(1);
-    renderWiresAndFilters();
-    renderNodes();
-    showToast('Đã đặt lại vị trí các node.');
+    renderAll();
+    showToast('Đã đặt lại kịch bản về mặc định.');
   });
   document.querySelector('[data-zoom-in]')?.addEventListener('click', () => updateZoom(zoom + 0.1));
   document.querySelector('[data-zoom-out]')?.addEventListener('click', () => updateZoom(zoom - 0.1));

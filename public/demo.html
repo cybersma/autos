@@ -276,12 +276,46 @@
     }
     .toast.is-open { opacity: 1; transform: translateX(-50%) translateY(0); }
 
+    /* Module picker dialog */
+    .module-dialog {
+      width: min(620px, calc(100% - 28px)); max-height: 82vh; padding: 0;
+      border: 1px solid var(--border); border-radius: 12px; background: var(--surface);
+      color: var(--text); box-shadow: 0 20px 48px rgba(15, 23, 42, .22);
+    }
+    .module-dialog::backdrop { background: rgba(15, 23, 42, .45); backdrop-filter: blur(2px); }
+    .module-dialog-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 14px 18px; border-bottom: 1px solid var(--border);
+    }
+    .module-dialog-head h2 { margin: 0; font-size: 15px; font-weight: 700; }
+    .module-dialog-head p { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
+    .module-dialog-body { padding: 14px 18px 18px; overflow-y: auto; max-height: calc(82vh - 70px); display: grid; gap: 14px; }
+    .module-cat-title { margin: 0 0 8px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+    .module-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .module-item {
+      display: flex; align-items: center; gap: 10px; padding: 9px 11px;
+      border: 1px solid var(--border); border-radius: 8px; background: var(--surface);
+      cursor: pointer; text-align: left; transition: border-color .15s, background .15s;
+    }
+    .module-item:hover { border-color: var(--orange); background: #fffaf5; }
+    .module-item-dot {
+      width: 34px; height: 34px; border-radius: 50%; color: #fff;
+      display: grid; place-items: center; font-size: 11px; font-weight: 700; flex: 0 0 auto;
+    }
+    .module-item strong { display: block; font-size: 12.5px; font-weight: 700; color: var(--text); }
+    .module-item small { display: block; font-size: 11px; color: var(--muted); }
+    .insp-divider { height: 1px; background: var(--border); margin: 4px 0; }
+    .insp-connect-row { display: flex; gap: 6px; align-items: center; }
+    .insp-connect-row select { flex: 1 1 auto; }
+    .insp-danger-wrap { display: grid; gap: 6px; padding-top: 4px; }
+
     @media (max-width: 860px) {
       .shell { grid-template-columns: 1fr; height: auto; min-height: 0; }
       .sidebar { border-right: 0; border-bottom: 1px solid var(--border); }
       .workspace { height: 560px; }
       .kv-form { grid-template-columns: 1fr; }
       .quota-mini { display: none; }
+      .module-grid { grid-template-columns: 1fr; }
     }
   </style>
 </head>
@@ -304,7 +338,8 @@
     </div>
     <div class="topbar-actions">
       <span class="run-status" data-run-status>Sẵn sàng chạy thử</span>
-      <button class="btn" type="button" data-reset-layout>Đặt lại vị trí</button>
+      <button class="btn" type="button" data-open-module-picker>+ Thêm module</button>
+      <button class="btn" type="button" data-reset-layout>Đặt lại kịch bản</button>
       <button class="btn btn-primary" type="button" data-run-btn>▶ Chạy thử quy trình</button>
     </div>
   </header>
@@ -430,6 +465,16 @@
   </div>
 
   <div class="toast" role="status" aria-live="polite" data-toast></div>
+  <dialog class="module-dialog" data-module-picker-dialog aria-labelledby="module-picker-title">
+    <div class="module-dialog-head">
+      <div>
+        <h2 id="module-picker-title">Thêm module vào quy trình</h2>
+        <p>Module mới sẽ tự nối từ node đang chọn (hoặc node cuối của kịch bản).</p>
+      </div>
+      <button class="inspector-close" type="button" data-close-module-picker aria-label="Đóng">×</button>
+    </div>
+    <div class="module-dialog-body" data-module-picker-body></div>
+  </dialog>
   <script src="demo.js" defer></script>
 </body>
 </html>
