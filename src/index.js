@@ -199,12 +199,13 @@ export async function handleRequest(request, env, ctx) {
 
   if (path === '/api/health') return healthResponse();
 
-  // Interactive standalone demo on autos-demo.<domain> (zero D1 reads/writes, zero login, zero external calls)
+  // Interactive demo on autos-demo.<domain> serves the exact real Autos UI with in-browser demo-shim.js
+  // (zero D1 reads/writes, zero login, zero external calls)
   const isDemoHost = extractTenantAutosSlug(request) === 'demo';
   if ((isDemoHost && request.method === 'GET' && (path === '/' || path === '/demo' || path === '/demo.html'))
     || (request.method === 'GET' && (path === '/demo' || path === '/demo.html'))) {
     if (env.ASSETS) {
-      const assetUrl = new URL('/demo.html', request.url);
+      const assetUrl = new URL('/index.html', request.url);
       let res = await env.ASSETS.fetch(new Request(assetUrl.toString(), { method: 'GET', headers: request.headers }));
       if (res.status >= 300 && res.status < 400) {
         const loc = res.headers.get('location');
@@ -217,7 +218,7 @@ export async function handleRequest(request, env, ctx) {
       headers.set('cache-control', 'no-store');
       return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
     }
-    return new Response('Autos Demo', { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } });
+    return new Response('CyberSMA Autos Demo', { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } });
   }
   if (isDemoHost && (path.startsWith('/api/') || path.startsWith('/wh/'))) {
     return json({ error: 'Bản demo chạy dữ liệu giả lập trên trình duyệt.', demo: true }, 403);

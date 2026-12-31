@@ -1604,14 +1604,14 @@ test('exportWorkspaceSnapshot(includeSecrets) and restoreWorkspaceSnapshot re-en
   assert.equal(decB.accessToken, 'xoxb-migrated-slack-token');
 });
 
-test('autos-demo host serves demo.html without touching DB and blocks API/webhook writes with 403', async () => {
+test('autos-demo host serves real index.html without touching DB and blocks API/webhook writes with 403', async () => {
   const fetchedAssets = [];
   const env = {
     DB: new Proxy({}, { get() { throw new Error('DB must not be touched in demo mode'); } }),
     ASSETS: {
       async fetch(req) {
         fetchedAssets.push(new URL(req.url).pathname);
-        return new Response('<html><title>CyberSMA Autos · Demo</title></html>', {
+        return new Response('<html><title>CyberSMA Autos</title><div id="app-shell"></div><script src="/demo-shim.js?v=1"></script></html>', {
           status: 200,
           headers: { 'content-type': 'text/html; charset=utf-8' },
         });
@@ -1621,8 +1621,10 @@ test('autos-demo host serves demo.html without touching DB and blocks API/webhoo
 
   const pageRes = await handleRequest(new Request('https://autos-demo.cybersma.org/'), env, {});
   assert.equal(pageRes.status, 200);
-  assert.equal(fetchedAssets[0], '/demo.html');
-  assert.match(await pageRes.text(), /CyberSMA Autos · Demo/);
+  assert.equal(fetchedAssets[0], '/index.html');
+  const html = await pageRes.text();
+  assert.match(html, /id="app-shell"/);
+  assert.match(html, /demo-shim\.js\?v=1/);
 
   const apiRes = await handleRequest(new Request('https://autos-demo.cybersma.org/api/flows', { method: 'POST' }), env, {});
   assert.equal(apiRes.status, 403);
