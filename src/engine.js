@@ -53,7 +53,21 @@ export const ALLOWED_STEP_TYPES = new Set([
   'ai_node',
 ]);
 
-export function getLimits(env = {}) {
+export function getLimits(env = {}, { unlimited = false } = {}) {
+  if (unlimited) {
+    return {
+      maxActiveFlows: 10000,
+      maxStepsPerFlow: 0,
+      maxRunsPerDay: 1000000,
+      logRetentionDays: 30,
+      maxDatastoreKeys: 50000,
+      maxIteratorItems: MAX_ITERATOR_ITEMS,
+      maxAiCallsPerDay: 100000,
+      maxVariables: 10000,
+      maxStores: 500,
+      unlimited: true,
+    };
+  }
   return {
     maxActiveFlows: Math.max(1, Number(env.MAX_ACTIVE_FLOWS || DEFAULT_MAX_ACTIVE_FLOWS)),
     maxStepsPerFlow: 0, // 0 = không giới hạn
@@ -61,6 +75,10 @@ export function getLimits(env = {}) {
     logRetentionDays: Math.max(1, Number(env.LOG_RETENTION_DAYS || DEFAULT_LOG_RETENTION_DAYS)),
     maxDatastoreKeys: MAX_DATASTORE_KEYS,
     maxIteratorItems: MAX_ITERATOR_ITEMS,
+    maxAiCallsPerDay: Math.max(1, Number(env.MAX_AI_CALLS_PER_DAY || 50)),
+    maxVariables: 100,
+    maxStores: 10,
+    unlimited: false,
   };
 }
 
@@ -801,8 +819,9 @@ export async function executeFlow(env, workspaceId, flow, triggerPayload = {}, o
     depth = 0,
     fetchImpl = fetch,
     nowSec = Math.floor(Date.now() / 1000),
+    unlimited = false,
   } = options;
-  const limits = getLimits(env);
+  const limits = getLimits(env, { unlimited: Boolean(unlimited) });
 
   if (Number(depth) >= MAX_RECURSION_DEPTH) {
     throw Object.assign(new Error(`Đã chặn vòng lặp đệ quy (độ sâu tối đa ${MAX_RECURSION_DEPTH}).`), { status: 400 });
@@ -845,6 +864,7 @@ export async function executeFlow(env, workspaceId, flow, triggerPayload = {}, o
     vars: initialVars,
     nodes: {},
     steps: [],
+    unlimitedSaasLimits: Boolean(unlimited),
   };
   const stepsLog = [];
   let executionCount = 0;

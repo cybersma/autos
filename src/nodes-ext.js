@@ -782,7 +782,9 @@ export async function runAiNode(env, workspaceId, cfg, context, deps) {
     if (!env.AI?.run) {
       throw new Error('Workers AI binding chưa sẵn sàng — hãy chọn Gemini hoặc OpenAI (BYOK) trong Connections.');
     }
-    const maxPerDay = Math.max(1, Number(env.MAX_AI_CALLS_PER_DAY || DEFAULT_MAX_AI_CALLS_PER_DAY));
+    const maxPerDay = context?.unlimitedSaasLimits
+      ? 100000
+      : Math.max(1, Number(env.MAX_AI_CALLS_PER_DAY || DEFAULT_MAX_AI_CALLS_PER_DAY));
     const dayKey = new Date(nowSec * 1000).toISOString().slice(0, 10);
     const quotaKey = `ai_quota:${dayKey}`;
     const used = await datastoreOp(env.DB, workspaceId, { operation: 'get', key: quotaKey }, nowSec);

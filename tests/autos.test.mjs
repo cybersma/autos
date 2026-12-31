@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 
 import { getSession, mapWorkspaceRole, verifyPlatformSsoToken } from '../src/auth.js';
 import { buildSessionCookie, decryptJson, encryptJson, generateOpaqueId, signSession } from '../src/crypto.js';
-import { datastoreOp, executeFlow, isSafeExternalUrl, normalizeFlowGraph, renderTemplate } from '../src/engine.js';
+import { datastoreOp, executeFlow, getLimits, isSafeExternalUrl, normalizeFlowGraph, renderTemplate } from '../src/engine.js';
+import { sharedAutosUsage } from '../src/usage.js';
 import { handleRequest } from '../src/index.js';
 import { destroyWorkspaceData, exportWorkspaceSnapshot, restoreWorkspaceSnapshot, setWorkspaceLifecycle } from '../src/lifecycle.js';
 import { clearSheetsTokenCache } from '../src/nodes-ext.js';
@@ -1630,4 +1631,32 @@ test('autos-demo host serves demo.html without touching DB and blocks API/webhoo
   const whRes = await handleRequest(new Request('https://autos-demo.cybersma.org/wh/abc', { method: 'POST' }), env, {});
   assert.equal(whRes.status, 403);
   assert.equal((await whRes.json()).demo, true);
+});
+
+test('unlimitedSaasLimits flag from PLATFORM_SERVICE unlocks Autos limits', async () => {
+  const stdLimits = getLimits({});
+  const vipLimits = getLimits({}, { unlimited: true });
+  assert.equal(stdLimits.maxActiveFlows, 20);
+  assert.equal(stdLimits.unlimited, false);
+  assert.equal(vipLimits.maxActiveFlows, 10000);
+  assert.equal(vipLimits.maxRunsPerDay, 1000000);
+  assert.equal(vipLimits.maxAiCallsPerDay, 100000);
+  assert.equal(vipLimits.logRetentionDays, 30);
+  assert.equal(vipLimits.unlimited, true);
+
+  const env = {
+    PLATFORM_USAGE_STATUS_URL: 'https://cybersma.org/api/internal/usage/status',
+    PORTAL_SERVICE_TOKEN: 'svc-tok',
+    PLATFORM_SERVICE: {
+      async fetch(req) {
+        const wsId = new URL(req.url).searchParams.get('workspaceId');
+        return new Response(JSON.stringify({ ok: true, status: 'normal', unlimitedSaasLimits: wsId === 'ws_unlim_test' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      },
+    },
+  };
+  assert.equal(await sharedAutosUsage.isUnlimitedSaasLimits(env, 'ws_unlim_test'), true);
+  assert.equal(await sharedAutosUsage.isUnlimitedSaasLimits(env, 'ws_std_test'), false);
 });

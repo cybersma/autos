@@ -271,10 +271,11 @@ export async function handleRequest(request, env, ctx) {
       'SELECT * FROM autos_flows WHERE workspace_id = ? AND trigger_type = ? AND enabled = 1 LIMIT 20',
     ).bind(workspaceId, eventType).all();
     const flows = flowsRes?.results || [];
+    const unlimited = await sharedAutosUsage.isUnlimitedSaasLimits(env, workspaceId);
     const results = [];
     for (const flow of flows) {
       try {
-        results.push(await executeFlow(env, workspaceId, flow, body.payload || {}, { triggerSource: eventType, depth }));
+        results.push(await executeFlow(env, workspaceId, flow, body.payload || {}, { triggerSource: eventType, depth, unlimited }));
       } catch (err) {
         results.push({ ok: false, flowId: flow.id, status: 'failed', errorMessage: err?.message || 'error' });
       }
@@ -310,12 +311,13 @@ export async function handleRequest(request, env, ctx) {
         'UPDATE autos_flows SET last_scheduled_bucket = ? WHERE workspace_id = ? AND id = ?',
       ).bind(evalRes.bucket, flow.workspace_id, flow.id).run();
       try {
+        const unlimited = await sharedAutosUsage.isUnlimitedSaasLimits(env, flow.workspace_id);
         const out = await executeFlow(env, flow.workspace_id, flow, {
           scheduledAt: new Date(nowSec * 1000).toISOString(),
           localTime: evalRes.localTime,
           bucket: evalRes.bucket,
           mode: trigCfg.mode || 'daily_at',
-        }, { triggerSource: 'schedule', nowSec });
+        }, { triggerSource: 'schedule', nowSec, unlimited });
         triggered += 1;
         results.push({ flowId: flow.id, status: out.status, bucket: evalRes.bucket });
       } catch (err) {
@@ -354,7 +356,8 @@ export async function handleRequest(request, env, ctx) {
     const depth = Number(request.headers.get('x-cybersma-autos-depth') || 0);
     const payload = await readJson(request);
     try {
-      const result = await executeFlow(env, ws.workspace_id, flow, payload, { triggerSource: 'webhook', depth });
+      const unlimited = await sharedAutosUsage.isUnlimitedSaasLimits(env, ws.workspace_id);
+      const result = await executeFlow(env, ws.workspace_id, flow, payload, { triggerSource: 'webhook', depth, unlimited });
       trackUsage(ctx, env, ws.workspace_id, startMs, 3, 3);
       if (result.webhookResponse) {
         const wr = result.webhookResponse;
@@ -448,7 +451,8 @@ function pemToPkcs8Bytes(pem) {
   if (path === '/api/overview' && request.method === 'GET') {
     const auth = await requireSession(request, env);
     if (auth.error) return auth.error;
-    const limits = getLimits(env);
+    const unlimited = await sharedAutosUsage.isUnlimitedSaasLimits(env, auth.session.workspaceId);
+    const limits = getLimits(env, { unlimited });
     const nowSec = Math.floor(Date.now() / 1000);
     const sevenDaysAgo = nowSec - 7 * 86400;
     const [activeFlows, runsToday, totalFlowsRes, totalConnsRes, runs7dRes, varsCountRes] = await Promise.all([
@@ -468,7 +472,7 @@ function pemToPkcs8Bytes(pem) {
       : 0;
     return json({
       workspaceSlug: auth.session.workspaceSlug || '',
-      limits: { ...limits, maxVariables: MAX_VARIABLES_PER_WORKSPACE },
+      limits: { ...limits, maxVariables: limits.maxVariables },
       metrics: {
         activeFlows,
         totalFlows: Number(totalFlowsRes?.cnt || 0),
@@ -512,7 +516,8 @@ function pemToPkcs8Bytes(pem) {
       : normalizeFlowGraph(body.steps || []);
     const wantEnabled = Boolean(body.enabled);
     if (wantEnabled) {
-      const limits = getLimits(env);
+      const unlimited = await sharedAutosUsage.isUnlimitedSaasLimits(env, auth.session.workspaceId);
+      const limits = getLimits(env, { unlimited });
       const activeCount = await countActiveFlows(env.DB, auth.session.workspaceId);
       if (activeCount >= limits.maxActiveFlows) {
         return json({ error: `Workspace đã đạt giới hạn ${limits.maxActiveFlows} quy trình đang bật.` }, 409);
@@ -551,7 +556,8 @@ function pemToPkcs8Bytes(pem) {
     const body = await readJson(request);
     const nextEnabled = body.enabled !== undefined ? Boolean(body.enabled) : Number(existing.enabled || 0) !== 1;
     if (nextEnabled) {
-      const limits = getLimits(env);
+      const unlimited = await sharedAutosUsage.isUnlimitedSaasLimits(env, auth.session.workspaceId);
+      const limits = getLimits(env, { unlimited });
       const activeCount = await countActiveFlows(env.DB, auth.session.workspaceId, id);
       if (activeCount >= limits.maxActiveFlows) {
         return json({ error: `Workspace đã đạt giới hạn ${limits.maxActiveFlows} quy trình đang bật.` }, 409);
@@ -593,7 +599,8 @@ function pemToPkcs8Bytes(pem) {
       email: auth.session.email,
     };
     try {
-      const result = await executeFlow(env, auth.session.workspaceId, flow, payload, { triggerSource: 'test', depth: 0 });
+      const unlimited = await sharedAutosUsage.isUnlimitedSaasLimits(env, auth.session.workspaceId);
+      const result = await executeFlow(env, auth.session.workspaceId, flow, payload, { triggerSource: 'test', depth: 0, unlimited });
       trackUsage(ctx, env, auth.session.workspaceId, startMs, 3, 3);
       return json(result);
     } catch (err) {
@@ -680,7 +687,8 @@ function pemToPkcs8Bytes(pem) {
         expiresAt: r.expires_at ? Number(r.expires_at) : null,
         updatedAt: Number(r.updated_at || 0),
       }));
-    return json({ items, maxKeys: getLimits(env).maxDatastoreKeys });
+    const unlimited = await sharedAutosUsage.isUnlimitedSaasLimits(env, auth.session.workspaceId);
+    return json({ items, maxKeys: getLimits(env, { unlimited }).maxDatastoreKeys });
   }
   const dsMatch = /^\/api\/datastore\/([^/]+)$/.exec(path);
   if (dsMatch) {
@@ -711,7 +719,9 @@ function pemToPkcs8Bytes(pem) {
     const auth = await requireSession(request, env);
     if (auth.error) return auth.error;
     const stores = await listStores(env.DB, auth.session.workspaceId);
-    return json({ stores, maxStores: MAX_STORES_PER_WORKSPACE, maxRecordsPerStore: MAX_RECORDS_PER_STORE });
+    const unlimited = await sharedAutosUsage.isUnlimitedSaasLimits(env, auth.session.workspaceId);
+    const limits = getLimits(env, { unlimited });
+    return json({ stores, maxStores: limits.maxStores, maxRecordsPerStore: MAX_RECORDS_PER_STORE });
   }
   if (path === '/api/stores' && request.method === 'POST') {
     const auth = await requireSession(request, env, { write: true });
@@ -844,7 +854,7 @@ function pemToPkcs8Bytes(pem) {
         updatedBy: r.updated_by || '',
         updatedAt: Number(r.updated_at || 0),
       })),
-      maxVariables: MAX_VARIABLES_PER_WORKSPACE,
+      maxVariables: getLimits(env, { unlimited: await sharedAutosUsage.isUnlimitedSaasLimits(env, auth.session.workspaceId) }).maxVariables,
     });
   }
   const varMatch = /^\/api\/variables\/([^/]+)$/.exec(path);
@@ -869,8 +879,10 @@ function pemToPkcs8Bytes(pem) {
         const cntRow = await env.DB.prepare(
           'SELECT COUNT(*) AS cnt FROM autos_variables WHERE workspace_id = ?',
         ).bind(auth.session.workspaceId).first();
-        if (Number(cntRow?.cnt || 0) >= MAX_VARIABLES_PER_WORKSPACE) {
-          return json({ error: `Workspace đã đạt giới hạn ${MAX_VARIABLES_PER_WORKSPACE} biến môi trường.` }, 409);
+        const unlimited = await sharedAutosUsage.isUnlimitedSaasLimits(env, auth.session.workspaceId);
+        const maxVars = getLimits(env, { unlimited }).maxVariables;
+        if (Number(cntRow?.cnt || 0) >= maxVars) {
+          return json({ error: `Workspace đã đạt giới hạn ${maxVars} biến môi trường.` }, 409);
         }
       }
       const nowSec = Math.floor(Date.now() / 1000);
