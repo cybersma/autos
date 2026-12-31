@@ -205,7 +205,14 @@ export async function handleRequest(request, env, ctx) {
     || (request.method === 'GET' && (path === '/demo' || path === '/demo.html'))) {
     if (env.ASSETS) {
       const assetUrl = new URL('/demo.html', request.url);
-      const res = await env.ASSETS.fetch(new Request(assetUrl.toString(), request));
+      let res = await env.ASSETS.fetch(new Request(assetUrl.toString(), { method: 'GET', headers: request.headers }));
+      if (res.status >= 300 && res.status < 400) {
+        const loc = res.headers.get('location');
+        if (loc) {
+          const nextUrl = new URL(loc, request.url);
+          res = await env.ASSETS.fetch(new Request(nextUrl.toString(), { method: 'GET', headers: request.headers }));
+        }
+      }
       const headers = new Headers(res.headers);
       headers.set('cache-control', 'no-store');
       return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
