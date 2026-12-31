@@ -1602,3 +1602,32 @@ test('exportWorkspaceSnapshot(includeSecrets) and restoreWorkspaceSnapshot re-en
   const decB = await decryptJson(row.config_encrypted, row.config_iv, secretB);
   assert.equal(decB.accessToken, 'xoxb-migrated-slack-token');
 });
+
+test('autos-demo host serves demo.html without touching DB and blocks API/webhook writes with 403', async () => {
+  const fetchedAssets = [];
+  const env = {
+    DB: new Proxy({}, { get() { throw new Error('DB must not be touched in demo mode'); } }),
+    ASSETS: {
+      async fetch(req) {
+        fetchedAssets.push(new URL(req.url).pathname);
+        return new Response('<html><title>CyberSMA Autos · Demo</title></html>', {
+          status: 200,
+          headers: { 'content-type': 'text/html; charset=utf-8' },
+        });
+      },
+    },
+  };
+
+  const pageRes = await handleRequest(new Request('https://autos-demo.cybersma.org/'), env, {});
+  assert.equal(pageRes.status, 200);
+  assert.equal(fetchedAssets[0], '/demo.html');
+  assert.match(await pageRes.text(), /CyberSMA Autos · Demo/);
+
+  const apiRes = await handleRequest(new Request('https://autos-demo.cybersma.org/api/flows', { method: 'POST' }), env, {});
+  assert.equal(apiRes.status, 403);
+  assert.equal((await apiRes.json()).demo, true);
+
+  const whRes = await handleRequest(new Request('https://autos-demo.cybersma.org/wh/abc', { method: 'POST' }), env, {});
+  assert.equal(whRes.status, 403);
+  assert.equal((await whRes.json()).demo, true);
+});

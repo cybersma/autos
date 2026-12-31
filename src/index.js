@@ -199,6 +199,23 @@ export async function handleRequest(request, env, ctx) {
 
   if (path === '/api/health') return healthResponse();
 
+  // Interactive standalone demo on autos-demo.<domain> (zero D1 reads/writes, zero login, zero external calls)
+  const isDemoHost = extractTenantAutosSlug(request) === 'demo';
+  if ((isDemoHost && request.method === 'GET' && (path === '/' || path === '/demo' || path === '/demo.html'))
+    || (request.method === 'GET' && (path === '/demo' || path === '/demo.html'))) {
+    if (env.ASSETS) {
+      const assetUrl = new URL('/demo.html', request.url);
+      const res = await env.ASSETS.fetch(new Request(assetUrl.toString(), request));
+      const headers = new Headers(res.headers);
+      headers.set('cache-control', 'no-store');
+      return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+    }
+    return new Response('Autos Demo', { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } });
+  }
+  if (isDemoHost && (path.startsWith('/api/') || path.startsWith('/wh/'))) {
+    return json({ error: 'Bản demo chạy dữ liệu giả lập trên trình duyệt.', demo: true }, 403);
+  }
+
   // --- Portal integration endpoints (Service Token) ---
   if (path.startsWith('/api/integrations/portal/')) {
     if (!isPortalServiceAuthorized(request, env)) {

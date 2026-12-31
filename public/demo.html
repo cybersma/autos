@@ -1,0 +1,435 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CyberSMA Autos · Demo tương tác</title>
+  <meta name="description" content="Bản demo tương tác CyberSMA Autos — tự động hóa quy trình kéo-thả kiểu Make.com &amp; n8n chạy trực tiếp trên trình duyệt.">
+  <meta name="theme-color" content="#f6821f">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+  <style>
+    :root {
+      --bg: #f6f8fb;
+      --surface: #ffffff;
+      --surface-2: #f1f5f9;
+      --border: #e2e8f0;
+      --border-strong: #cbd5e1;
+      --text: #0f172a;
+      --muted: #64748b;
+      --orange: #f6821f;
+      --orange-dark: #d96508;
+      --orange-soft: #fff4ea;
+      --green: #16a34a;
+      --green-soft: #ecfdf5;
+      --blue: #2563eb;
+      --purple: #7c3aed;
+      --red: #dc2626;
+      --shadow: 0 8px 24px rgba(15, 23, 42, .08);
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; color: var(--text); background: var(--bg); font-size: 13px; }
+    button, input, select { font: inherit; }
+
+    .demo-banner {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 8px 16px; background: #111827; color: #f8fafc; font-size: 12px;
+      flex-wrap: wrap;
+    }
+    .demo-banner-left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .demo-pill {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 2px 8px; border-radius: 999px; background: var(--orange); color: #fff;
+      font-size: 10px; font-weight: 700; letter-spacing: .04em;
+    }
+    .demo-banner-cta {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 6px 12px; border-radius: 6px; background: var(--orange); color: #fff;
+      text-decoration: none; font-weight: 700; font-size: 12px; white-space: nowrap;
+    }
+    .demo-banner-cta:hover { background: var(--orange-dark); }
+
+    .app-topbar {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 10px 16px; background: var(--surface); border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand-mark {
+      width: 30px; height: 30px; border-radius: 8px; background: var(--orange); color: #fff;
+      display: grid; place-items: center; font-weight: 700; font-size: 15px;
+    }
+    .brand strong { display: block; font-size: 14px; font-weight: 700; line-height: 1.2; }
+    .brand small { display: block; font-size: 11px; color: var(--muted); }
+    .topbar-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .run-status {
+      padding: 4px 10px; border-radius: 999px; background: var(--surface-2); color: var(--muted);
+      font-size: 12px; font-weight: 600;
+    }
+    .run-status.is-running { background: var(--orange-soft); color: var(--orange-dark); }
+    .run-status.is-ok { background: var(--green-soft); color: #15803d; }
+
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      height: 34px; padding: 0 12px; border-radius: 7px; border: 1px solid var(--border-strong);
+      background: var(--surface); color: var(--text); font-weight: 600; cursor: pointer; white-space: nowrap;
+    }
+    .btn:hover:not(:disabled) { border-color: var(--orange); color: var(--orange-dark); }
+    .btn:disabled { opacity: .55; cursor: not-allowed; }
+    .btn-primary { background: var(--orange); border-color: var(--orange); color: #fff; font-weight: 700; }
+    .btn-primary:hover:not(:disabled) { background: var(--orange-dark); border-color: var(--orange-dark); color: #fff; }
+    .btn-sm { height: 28px; padding: 0 9px; font-size: 12px; }
+    .btn-danger { color: var(--red); border-color: #fecaca; }
+    .btn-danger:hover:not(:disabled) { background: #fef2f2; border-color: var(--red); color: var(--red); }
+
+    .shell {
+      display: grid; grid-template-columns: 270px 1fr; height: calc(100vh - 96px); min-height: 520px;
+    }
+    .sidebar {
+      background: var(--surface); border-right: 1px solid var(--border);
+      display: flex; flex-direction: column; overflow-y: auto; padding: 14px; gap: 16px;
+    }
+    .side-tabs { display: grid; grid-template-columns: 1fr; gap: 4px; }
+    .side-tab {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 8px 10px; border: 0; border-radius: 7px; background: transparent;
+      color: #334155; font-weight: 600; cursor: pointer; text-align: left;
+    }
+    .side-tab:hover { background: var(--surface-2); }
+    .side-tab.is-active { background: var(--orange-soft); color: var(--orange-dark); font-weight: 700; }
+    .side-tab-badge {
+      padding: 1px 6px; border-radius: 999px; background: var(--surface-2); color: var(--muted);
+      font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums;
+    }
+    .side-tab.is-active .side-tab-badge { background: #ffe4cc; color: var(--orange-dark); }
+
+    .side-label { margin: 0 0 8px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+    .scenario-list { display: grid; gap: 8px; }
+    .scenario-card {
+      padding: 10px; border: 1px solid var(--border); border-radius: 8px;
+      background: var(--surface); cursor: pointer; text-align: left; display: grid; gap: 4px;
+      transition: border-color .15s, box-shadow .15s;
+    }
+    .scenario-card:hover { border-color: #fdba74; }
+    .scenario-card.is-active { border-color: var(--orange); background: #fffaf5; box-shadow: 0 2px 8px rgba(246, 130, 31, .12); }
+    .scenario-card strong { font-size: 12.5px; font-weight: 700; color: var(--text); line-height: 1.35; }
+    .scenario-card span { font-size: 11px; color: var(--muted); line-height: 1.4; }
+    .scenario-meta { display: flex; gap: 6px; margin-top: 2px; font-size: 10.5px; font-weight: 600; color: var(--orange-dark); }
+
+    .quota-mini {
+      margin-top: auto; padding: 10px; border: 1px solid var(--border); border-radius: 8px;
+      background: var(--bg); font-size: 11.5px; display: grid; gap: 4px;
+    }
+    .quota-mini strong { font-size: 11.5px; color: var(--text); }
+    .quota-mini span { color: var(--muted); }
+
+    .workspace { position: relative; overflow: hidden; display: flex; flex-direction: column; }
+    .view-panel { flex: 1; position: relative; overflow: hidden; }
+    .view-panel[hidden] { display: none; }
+
+    /* Canvas */
+    .canvas-viewport {
+      position: absolute; inset: 0; overflow: hidden;
+      background-color: #f8fafc;
+      background-image: radial-gradient(#cbd5e1 1.15px, transparent 1.15px);
+      background-size: 20px 20px;
+      cursor: grab;
+    }
+    .canvas-stage {
+      position: absolute; top: 0; left: 0; width: 1400px; height: 900px;
+      transform-origin: 0 0;
+    }
+    .wire-layer { position: absolute; inset: 0; width: 1400px; height: 900px; pointer-events: none; overflow: visible; }
+    .wire-path { fill: none; stroke: #94a3b8; stroke-width: 2.5; stroke-linecap: round; transition: stroke .2s; }
+    .wire-path.is-running { stroke: var(--orange); stroke-width: 3.5; stroke-dasharray: 8 6; animation: dash .6s linear infinite; }
+    .wire-path.is-done { stroke: var(--green); stroke-width: 3; }
+    @keyframes dash { to { stroke-dashoffset: -14; } }
+
+    .filter-pill {
+      position: absolute; transform: translate(-50%, -50%);
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 4px 9px; border-radius: 999px; border: 1px solid #fdba74;
+      background: #fff; color: #b45309; font-size: 11px; font-weight: 700;
+      box-shadow: 0 2px 8px rgba(15, 23, 42, .08); cursor: pointer; z-index: 5;
+      white-space: nowrap;
+    }
+    .filter-pill:hover, .filter-pill.is-selected { border-color: var(--orange); background: var(--orange-soft); }
+
+    .flow-node {
+      position: absolute; transform: translate(-50%, -50%);
+      display: flex; flex-direction: column; align-items: center; gap: 6px;
+      cursor: grab; user-select: none; z-index: 4; touch-action: none;
+    }
+    .flow-node:active { cursor: grabbing; }
+    .node-circle {
+      width: 68px; height: 68px; border-radius: 50%; background: var(--node-color, var(--orange));
+      color: #fff; display: grid; place-items: center; font-weight: 700; font-size: 12px;
+      border: 4px solid #fff; box-shadow: 0 6px 18px rgba(15, 23, 42, .16);
+      position: relative; transition: transform .15s, box-shadow .15s;
+    }
+    .flow-node:hover .node-circle { transform: scale(1.04); }
+    .flow-node.is-selected .node-circle { box-shadow: 0 0 0 3px var(--orange), 0 8px 20px rgba(246, 130, 31, .28); }
+    .flow-node.is-running .node-circle { box-shadow: 0 0 0 6px rgba(246, 130, 31, .35), 0 8px 22px rgba(246, 130, 31, .32); transform: scale(1.07); }
+    .flow-node.is-done .node-circle { box-shadow: 0 0 0 3px var(--green), 0 6px 18px rgba(22, 163, 74, .22); }
+    .node-badge {
+      position: absolute; bottom: -2px; right: -2px; min-width: 22px; height: 22px;
+      padding: 0 5px; border-radius: 999px; background: #fff; border: 1.5px solid var(--border);
+      color: var(--muted); font-size: 10px; font-weight: 700; display: grid; place-items: center;
+    }
+    .flow-node.is-done .node-badge { background: var(--green); border-color: var(--green); color: #fff; }
+    .flow-node.is-running .node-badge { background: var(--orange); border-color: var(--orange); color: #fff; }
+    .node-label {
+      max-width: 140px; text-align: center; background: rgba(255, 255, 255, .92);
+      padding: 3px 8px; border-radius: 6px; border: 1px solid var(--border);
+      line-height: 1.25;
+    }
+    .node-label strong { display: block; font-size: 11.5px; font-weight: 700; color: var(--text); }
+    .node-label small { display: block; font-size: 10.5px; color: var(--muted); }
+
+    .canvas-controls {
+      position: absolute; left: 14px; bottom: 14px; z-index: 6;
+      display: flex; align-items: center; gap: 4px; padding: 4px;
+      background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+      box-shadow: var(--shadow);
+    }
+    .canvas-hint {
+      position: absolute; left: 14px; top: 14px; z-index: 6;
+      padding: 6px 10px; border-radius: 7px; background: rgba(255, 255, 255, .92);
+      border: 1px solid var(--border); color: var(--muted); font-size: 11.5px; font-weight: 500;
+    }
+
+    /* Inspector */
+    .inspector {
+      position: absolute; top: 14px; right: 14px; bottom: 14px; width: min(360px, calc(100% - 28px));
+      background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+      box-shadow: var(--shadow); z-index: 10; display: flex; flex-direction: column; overflow: hidden;
+    }
+    .inspector[hidden] { display: none; }
+    .inspector-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 12px 14px; border-bottom: 1px solid var(--border);
+    }
+    .inspector-head-info { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .inspector-dot { width: 32px; height: 32px; border-radius: 50%; background: var(--orange); color: #fff; display: grid; place-items: center; font-weight: 700; font-size: 11px; flex: 0 0 auto; }
+    .inspector-head strong { display: block; font-size: 13px; font-weight: 700; }
+    .inspector-head small { display: block; font-size: 11px; color: var(--muted); }
+    .inspector-close { width: 28px; height: 28px; border-radius: 6px; border: 0; background: transparent; color: var(--muted); font-size: 18px; cursor: pointer; }
+    .inspector-close:hover { background: var(--surface-2); color: var(--text); }
+    .inspector-tabs { display: flex; gap: 4px; padding: 8px 14px 0; border-bottom: 1px solid var(--border); }
+    .insp-tab {
+      padding: 7px 10px; border: 0; border-bottom: 2px solid transparent; background: transparent;
+      color: var(--muted); font-weight: 600; font-size: 12px; cursor: pointer;
+    }
+    .insp-tab.is-active { color: var(--orange-dark); border-bottom-color: var(--orange); font-weight: 700; }
+    .inspector-body { flex: 1; overflow-y: auto; padding: 14px; display: grid; gap: 12px; align-content: start; }
+    .field-group { display: grid; gap: 5px; }
+    .field-group label { font-size: 11.5px; font-weight: 600; color: #334155; }
+    .field-group input, .field-group select {
+      width: 100%; padding: 7px 9px; border: 1px solid var(--border-strong); border-radius: 6px;
+      background: #fff; color: var(--text); font-size: 12px;
+    }
+    .token-box {
+      padding: 8px 10px; border-radius: 7px; background: var(--orange-soft); border: 1px solid #fed7aa;
+      display: grid; gap: 6px;
+    }
+    .token-box small { font-size: 11px; font-weight: 600; color: #9a3412; }
+    .token-list { display: flex; flex-wrap: wrap; gap: 5px; }
+    .token-chip {
+      padding: 2px 7px; border-radius: 4px; background: #fff; border: 1px solid #fdba74;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; color: #b45309;
+    }
+    .json-pre {
+      margin: 0; padding: 11px; border-radius: 8px; background: #0f172a; color: #e2e8f0;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; line-height: 1.5;
+      white-space: pre-wrap; word-break: break-word; overflow-x: auto;
+    }
+    .filter-rule {
+      padding: 9px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg);
+      display: grid; gap: 6px;
+    }
+    .filter-op-badge {
+      display: inline-block; width: fit-content; padding: 1px 6px; border-radius: 4px;
+      background: var(--orange-soft); color: var(--orange-dark); font-size: 10px; font-weight: 700;
+    }
+
+    /* Logs & KV views */
+    .table-panel { position: absolute; inset: 0; overflow-y: auto; padding: 20px; background: var(--bg); }
+    .panel-card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; margin-bottom: 16px; }
+    .panel-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+    .panel-card-head h2 { margin: 0; font-size: 15px; font-weight: 700; }
+    .panel-card-head p { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
+    .data-table { width: 100%; border-collapse: collapse; }
+    .data-table th, .data-table td { padding: 10px 14px; border-bottom: 1px solid var(--border); text-align: left; font-size: 12px; vertical-align: top; }
+    .data-table th { background: #f8fafc; color: var(--muted); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; }
+    .data-table tr:last-child td { border-bottom: 0; }
+    .kv-form { display: grid; grid-template-columns: 1fr 1.4fr 110px auto; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--border); background: #f8fafc; }
+    .kv-form input { padding: 7px 10px; border: 1px solid var(--border-strong); border-radius: 6px; font-size: 12px; background: #fff; }
+    .status-badge { display: inline-flex; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; background: var(--green-soft); color: #15803d; }
+    .code-inline { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; background: var(--surface-2); padding: 2px 5px; border-radius: 4px; }
+
+    .toast {
+      position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%) translateY(16px);
+      padding: 9px 14px; border-radius: 8px; background: #111827; color: #fff;
+      font-size: 12px; font-weight: 600; opacity: 0; pointer-events: none;
+      transition: opacity .2s, transform .2s; z-index: 40; box-shadow: var(--shadow);
+    }
+    .toast.is-open { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    @media (max-width: 860px) {
+      .shell { grid-template-columns: 1fr; height: auto; min-height: 0; }
+      .sidebar { border-right: 0; border-bottom: 1px solid var(--border); }
+      .workspace { height: 560px; }
+      .kv-form { grid-template-columns: 1fr; }
+      .quota-mini { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="demo-banner">
+    <div class="demo-banner-left">
+      <span class="demo-pill">DEMO TƯƠNG TÁC</span>
+      <span>Dữ liệu giả lập trên trình duyệt · không cần đăng nhập · không ghi dữ liệu thật</span>
+    </div>
+    <a class="demo-banner-cta" href="https://cybersma.org/?auth=register" target="_blank" rel="noopener noreferrer">Triển khai miễn phí trên CyberSMA →</a>
+  </div>
+
+  <header class="app-topbar">
+    <div class="brand">
+      <div class="brand-mark">A</div>
+      <div>
+        <strong data-scenario-title>CyberSMA Autos</strong>
+        <small data-scenario-sub>Tự động hóa quy trình kéo-thả kiểu Make.com &amp; n8n</small>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <span class="run-status" data-run-status>Sẵn sàng chạy thử</span>
+      <button class="btn" type="button" data-reset-layout>Đặt lại vị trí</button>
+      <button class="btn btn-primary" type="button" data-run-btn>▶ Chạy thử quy trình</button>
+    </div>
+  </header>
+
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="side-tabs" role="tablist" aria-label="Chế độ xem demo">
+        <button class="side-tab is-active" type="button" role="tab" aria-selected="true" data-view-tab="canvas">
+          <span>Canvas quy trình</span>
+        </button>
+        <button class="side-tab" type="button" role="tab" aria-selected="false" data-view-tab="logs">
+          <span>Nhật ký chạy</span>
+          <span class="side-tab-badge" data-logs-count>1</span>
+        </button>
+        <button class="side-tab" type="button" role="tab" aria-selected="false" data-view-tab="kv">
+          <span>Bảng dữ liệu (KV/TTL)</span>
+          <span class="side-tab-badge" data-kv-count>2</span>
+        </button>
+      </div>
+
+      <div>
+        <p class="side-label">Kịch bản mẫu có sẵn</p>
+        <div class="scenario-list" data-scenario-list></div>
+      </div>
+
+      <div class="quota-mini">
+        <strong>Gói miễn phí CyberSMA</strong>
+        <span>20 quy trình đang bật</span>
+        <span>Không giới hạn số bước / flow</span>
+        <span>1.000 lượt chạy/ngày · Log 7 ngày</span>
+      </div>
+    </aside>
+
+    <main class="workspace">
+      <section class="view-panel" data-view-panel="canvas">
+        <div class="canvas-viewport" data-canvas-viewport>
+          <div class="canvas-hint">Kéo node để di chuyển · Nhấp node xem Cấu hình / Output · Nhấp nhãn phễu sửa bộ lọc IF/AND/OR</div>
+          <div class="canvas-stage" data-canvas-stage>
+            <svg class="wire-layer" data-wire-layer></svg>
+            <div data-filter-layer></div>
+            <div data-node-layer></div>
+          </div>
+          <div class="canvas-controls">
+            <button class="btn btn-sm" type="button" data-zoom-out aria-label="Thu nhỏ">−</button>
+            <button class="btn btn-sm" type="button" data-zoom-reset>100%</button>
+            <button class="btn btn-sm" type="button" data-zoom-in aria-label="Phóng to">+</button>
+          </div>
+        </div>
+
+        <aside class="inspector" data-inspector hidden aria-label="Cấu hình chi tiết">
+          <div class="inspector-head">
+            <div class="inspector-head-info">
+              <span class="inspector-dot" data-insp-dot>W</span>
+              <div>
+                <strong data-insp-title>Node</strong>
+                <small data-insp-sub>Module</small>
+              </div>
+            </div>
+            <button class="inspector-close" type="button" data-insp-close aria-label="Đóng">×</button>
+          </div>
+          <div class="inspector-tabs" data-insp-tabs>
+            <button class="insp-tab is-active" type="button" data-insp-tab="config">Cấu hình</button>
+            <button class="insp-tab" type="button" data-insp-tab="output">Output JSON</button>
+          </div>
+          <div class="inspector-body" data-insp-body></div>
+        </aside>
+      </section>
+
+      <section class="view-panel" data-view-panel="logs" hidden>
+        <div class="table-panel">
+          <div class="panel-card">
+            <div class="panel-card-head">
+              <div>
+                <h2>Nhật ký chạy quy trình (Demo)</h2>
+                <p>Nhấp vào từng lượt chạy để xem payload đầu vào và Output JSON theo từng bước.</p>
+              </div>
+              <button class="btn btn-primary btn-sm" type="button" data-run-from-logs>▶ Chạy thêm 1 lượt</button>
+            </div>
+            <table class="data-table">
+              <thead>
+                <tr><th>Thời gian</th><th>Kịch bản</th><th>Nguồn kích hoạt</th><th>Trạng thái</th><th>Thời lượng</th><th>Xem chi tiết</th></tr>
+              </thead>
+              <tbody data-logs-table></tbody>
+            </table>
+          </div>
+          <div class="panel-card" data-log-detail-card hidden>
+            <div class="panel-card-head">
+              <div>
+                <h2 data-log-detail-title>Chi tiết lượt chạy</h2>
+                <p data-log-detail-sub>Payload &amp; Output từng node</p>
+              </div>
+            </div>
+            <div style="padding:14px 16px" data-log-detail-body></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="view-panel" data-view-panel="kv" hidden>
+        <div class="table-panel">
+          <div class="panel-card">
+            <div class="panel-card-head">
+              <div>
+                <h2>Bảng dữ liệu runtime (KV / TTL)</h2>
+                <p>Dùng để lưu trạng thái và chống gửi trùng cảnh báo theo TTL — thêm hoặc xóa thử ngay trên trình duyệt.</p>
+              </div>
+            </div>
+            <form class="kv-form" data-kv-form>
+              <input type="text" name="key" required placeholder="Khóa (vd: alert:vpn-gw)">
+              <input type="text" name="value" required placeholder="Giá trị (chuỗi hoặc JSON)">
+              <input type="number" name="ttl" min="0" value="3600" placeholder="TTL (giây)">
+              <button class="btn btn-primary btn-sm" type="submit">Lưu khóa</button>
+            </form>
+            <table class="data-table">
+              <thead>
+                <tr><th>Khóa (Key)</th><th>Giá trị</th><th>TTL còn lại</th><th>Thao tác</th></tr>
+              </thead>
+              <tbody data-kv-table></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div class="toast" role="status" aria-live="polite" data-toast></div>
+  <script src="demo.js" defer></script>
+</body>
+</html>
